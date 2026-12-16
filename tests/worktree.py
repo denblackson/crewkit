@@ -1,6 +1,7 @@
 """Temporary checkout with a real linked worktree, no application data."""
 from pathlib import Path
-import tempfile,subprocess,sys,json
+import tempfile,subprocess,sys,json,os
+os.environ.setdefault('CREWKIT_ALLOW_TEMP','1')
 F=Path(__file__).resolve().parents[1]
 a=F/'scripts/crewkit.py'
 with tempfile.TemporaryDirectory() as tmp:

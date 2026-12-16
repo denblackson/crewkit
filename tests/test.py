@@ -1,7 +1,7 @@
 from pathlib import Path
 import tempfile,subprocess,sys,json,unittest,os,tomllib
 import atexit,os,shutil,tempfile
-_B=tempfile.mkdtemp(prefix='crewkit-backups-');os.environ['CREWKIT_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True)
+_B=tempfile.mkdtemp(prefix='crewkit-backups-');os.environ['CREWKIT_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True);os.environ.setdefault('CREWKIT_ALLOW_TEMP','1')
 F=Path(__file__).resolve().parents[1]
 A=F/'scripts/crewkit.py'
 class Suite(unittest.TestCase):
@@ -194,6 +194,59 @@ class Profiles(unittest.TestCase):
         self.profile['execution']='single';self.profile['providers']=['gemini'];self.save();r=self.cli('bootstrap',ok=False);self.assertNotEqual(r.returncode,0)
         self.assertFalse(self.have('AGENTS.md'))
 
+class Discovery(unittest.TestCase):
+    """D1/D2: a durable installation, discovered without inherited environment variables."""
+    def setUp(self):
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.t=Path(t.name)
+        self.env={k:v for k,v in os.environ.items() if k not in('CREWKIT_HOME','CREWKIT_ALLOW_TEMP')}
+        self.env['CREWKIT_BACKUPS']=str(self.t/'bk')
+    def project(self,name):
+        p=self.t/name;subprocess.run(['git','init','-q',p],check=True);return p
+    def run_cli(self,fw,action,p,env=None,ok=True):
+        r=subprocess.run([sys.executable,fw/'scripts/crewkit.py',action,p],text=True,capture_output=True,env=env or self.env)
+        if ok:self.assertEqual(r.returncode,0,r.stdout+r.stderr)
+        return r
+    def framework_copy(self):
+        d=self.t/'crewkit';shutil.copytree(F,d,ignore=shutil.ignore_patterns('.git','.venv','node_modules','backups','__pycache__'));return d
+    def test_temporary_installation_is_refused_and_flagged(self):
+        fw=self.framework_copy();p=self.project('a')       # self.t lives under the OS temp directory
+        self.run_cli(fw,'prepare',p)
+        r=self.run_cli(fw,'bootstrap',p,ok=False)
+        self.assertNotEqual(r.returncode,0);self.assertIn('temporary directory',r.stderr);self.assertFalse((p/'AGENTS.md').exists())
+        ok=dict(self.env,CREWKIT_ALLOW_TEMP='1');self.run_cli(fw,'bootstrap',p,env=ok)
+        d=self.run_cli(fw,'doctor',p,ok=False);self.assertIn('FW06',d.stdout);self.assertIn('temporary',d.stdout)
+    def test_bootstrap_records_home_and_later_session_finds_it(self):
+        fw=self.framework_copy();env=dict(self.env,CREWKIT_ALLOW_TEMP='1');a=self.project('a');b=self.project('b')
+        for p in (a,b):
+            self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env)
+            home=subprocess.run(['git','-C',str(p),'config','--local','--get','crewkit.home'],text=True,capture_output=True).stdout.strip()
+            self.assertEqual(Path(home),fw)                       # two projects, one installation
+        # a separate session: no CREWKIT_HOME, generated bootstrap script finds the installation through git config
+        later={k:v for k,v in env.items() if k!='CREWKIT_HOME'}
+        r=subprocess.run([sys.executable,a/'.ai/scripts/bootstrap.py',a],text=True,capture_output=True,env=later,cwd=a)
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn('0 changes',r.stdout)
+        self.assertIn('0 changes',self.run_cli(fw,'sync',a,env=later).stdout)
+    def test_existing_discovery_value_is_never_overwritten(self):
+        fw=self.framework_copy();env=dict(self.env,CREWKIT_ALLOW_TEMP='1');p=self.project('a')
+        subprocess.run(['git','-C',str(p),'config','--local','crewkit.home','/somewhere/else'],check=True)
+        self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env)
+        self.assertEqual(subprocess.run(['git','-C',str(p),'config','--local','--get','crewkit.home'],text=True,capture_output=True).stdout.strip(),'/somewhere/else')
+    def test_home_variable_prevents_writing_git_config(self):
+        fw=self.framework_copy();env=dict(self.env,CREWKIT_ALLOW_TEMP='1',CREWKIT_HOME=str(fw));p=self.project('a')
+        self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env)
+        self.assertEqual(subprocess.run(['git','-C',str(p),'config','--local','--get','crewkit.home'],capture_output=True).returncode,1)
+    def test_backups_and_receipts_live_in_the_installation_by_default(self):
+        sys.path.insert(0,str(F/'scripts'));import crewkit
+        p=self.project('a');old=os.environ.pop('CREWKIT_BACKUPS',None)
+        try:vault,receipt=crewkit.vault_of(p)
+        finally:
+            if old is not None:os.environ['CREWKIT_BACKUPS']=old
+        self.assertEqual(vault.parent,F/'backups');self.assertEqual(receipt.parent,vault)
+    def test_first_mate_onboarding_text(self):
+        setup=(F/'SETUP.md').read_text(encoding='utf8');start=(F/'START_HERE.md').read_text(encoding='utf8');guide=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8')
+        for need in ('00 - First Mate','CHAT_SETUP_GUIDE.md','primary engineering partner','never invoke them by hand','none are created for you'):self.assertIn(need,setup)
+        self.assertIn('## 00 - First Mate',guide);self.assertIn('00 - First Mate',start);self.assertIn('never to a temporary or scratch folder',start)
+        self.assertIn('Never use a temporary',setup)
 class Maintenance(unittest.TestCase):
     def tmp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);return Path(t.name)

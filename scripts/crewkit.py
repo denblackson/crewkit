@@ -13,6 +13,15 @@ def unignored(p,probes):
 def sha(b):return hashlib.sha256(b).hexdigest() if b is not None else None
 def encode(o):return (json.dumps(o,indent=2,ensure_ascii=False,sort_keys=True)+'\n').encode()
 def read(p):return p.read_text(encoding='utf8')
+def is_temp(path):
+    """True when path is inside the OS temporary directory (a CrewKit install there would lose its backups and receipts)."""
+    try:Path(path).resolve().relative_to(Path(tempfile.gettempdir()).resolve());return True
+    except ValueError:return False
+def remember_home(p):
+    """Record this installation in the project's own git config when no discovery value exists yet. Never overwrites."""
+    if os.environ.get('CREWKIT_HOME'):return
+    got=subprocess.run(['git','-C',str(p),'config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
+    if not got:subprocess.run(['git','-C',str(p),'config','--local','crewkit.home',F.as_posix()],check=True)
 def check(ok,msg):
     if not ok:raise ValueError(msg)
 def safe(p):
@@ -168,6 +177,7 @@ def run(a):
         if missing and not a.dry_run:
             with target.open('ab') as stream:stream.write(('\n'+'\n'.join(missing)+'\n').encode())
         return
+    check(a.action!='bootstrap' or os.environ.get('CREWKIT_ALLOW_TEMP') or not is_temp(F),'CrewKit is installed in a temporary directory, so its backups and receipts would be lost; clone it to a durable folder such as ~/crewkit')
     vault,receipt=vault_of(p)
     lock=safe(p/LOCK)
     legacy=safe(p/LEGACY_LOCK) if lock is None else None
@@ -191,6 +201,7 @@ def run(a):
     check(re.fullmatch('[A-Za-z0-9_-][A-Za-z0-9_.-]*',name),'invalid profile')
     c=source_dir(name,p)
     if a.action=='bootstrap' and not a.dry_run and not (p/'.ai/project.json').exists():write(p/'.ai/project.json',encode(default_profile(name)))
+    if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p)
     profile,source=load_profile(name,p,old.get('files',{}))
     profile=with_runtime(profile,source,old.get('files',{}))
     expected=old.get('files',{}).copy()

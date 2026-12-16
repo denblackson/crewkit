@@ -15,7 +15,7 @@ Framework repository:
 https://github.com/denblackson/crewkit
 
 Instructions:
-1. Retrieve the framework repository using the available Git and GitHub tools. If authentication is required, ask me to authenticate; never ask for credentials in chat.
+1. Reuse an existing CrewKit installation if one exists (the project's `git config --get crewkit.home`, then `CREWKIT_HOME`, then `~/crewkit`). Otherwise clone the framework repository to `~/crewkit`, never to a temporary or scratch folder, and tell me the path. If authentication is required, ask me to authenticate; never ask for credentials in chat.
 2. Read SETUP.md from the framework repository and follow its Adaptive Bootstrap procedure.
 3. Detect the current project's technology stack, operating system, available development tools and AI provider.
 4. Configure the relevant CrewKit skills, agents, policies and adapters for this project.
@@ -35,13 +35,13 @@ Report:
 - Readiness: READY, READY WITH LIMITATIONS or BLOCKED.
 
 Do not modify application business logic or start implementing features during initialization.
-When setup is complete, explain how to initialize First Mate for this project.
+When setup is complete, tell me how to start First Mate: the `00 - First Mate` chat and its prompt from `CHAT_SETUP_GUIDE.md`.
 ```
 
 ## After initialization
 
 1. Create a new AI chat named `00 - First Mate`.
-2. Paste the First Mate initialization prompt from [CHAT_SETUP_GUIDE.md](CHAT_SETUP_GUIDE.md).
+2. Paste the `00 - First Mate` prompt from [CHAT_SETUP_GUIDE.md](CHAT_SETUP_GUIDE.md) (it is in the CrewKit folder, not in your project).
 3. First Mate then coordinates your normal engineering workflow.
 
 Detailed setup rules live in [SETUP.md](SETUP.md); this page only starts the process.

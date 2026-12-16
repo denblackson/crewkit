@@ -6,7 +6,7 @@ checks are deterministic and nothing touches the real framework history, claims 
 from pathlib import Path
 import hashlib,json,os,shutil,subprocess,sys,tempfile,unittest
 import atexit,os,shutil,tempfile
-_B=tempfile.mkdtemp(prefix='crewkit-backups-');os.environ['CREWKIT_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True)
+_B=tempfile.mkdtemp(prefix='crewkit-backups-');os.environ['CREWKIT_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True);os.environ.setdefault('CREWKIT_ALLOW_TEMP','1')
 REAL=Path(__file__).resolve().parents[1]
 G=['git','-c','user.name=Test','-c','user.email=test@example.invalid']
 def tree(root):
