@@ -247,6 +247,12 @@ class Discovery(unittest.TestCase):
         for need in ('00 - First Mate','CHAT_SETUP_GUIDE.md','primary engineering partner','never invoke them by hand','none are created for you'):self.assertIn(need,setup)
         self.assertIn('## 00 - First Mate',guide);self.assertIn('00 - First Mate',start);self.assertIn('never to a temporary or scratch folder',start)
         self.assertIn('Never use a temporary',setup)
+    def test_delegation_authorization_in_first_mate_prompt(self):
+        guide=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8');i=guide.index('## 00 - First Mate');j=guide.index('## 01',i);prompt=guide[i:j]
+        for need in ('explicitly request and authorize','explorer, architect, backend, frontend, reviewer and security','Avoid unnecessary delegation','does not expand the approved task scope','provider-level restrictions'):self.assertIn(need,prompt)
+        for role in ('explorer','architect','backend','frontend','reviewer','security'):self.assertTrue((F/'core'/'roles'/(role+'.md')).exists())
+        for need in ('session only','self-review is not an independent review','never works around a provider restriction'):self.assertIn(need,guide)
+        self.assertIn('never present self-review as independent review',(F/'core'/'policies'/'routing.md').read_text(encoding='utf8'))
 class Readiness(unittest.TestCase):
     """#11: one deterministic readiness result from the doctor rows."""
     def row(self,status,kind=None):return dict(status=status,kind=kind)

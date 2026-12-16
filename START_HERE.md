@@ -42,6 +42,6 @@ When setup is complete, tell me how to start First Mate: the `00 - First Mate` c
 
 1. Create a new AI chat named `00 - First Mate`.
 2. Paste the `00 - First Mate` prompt from [CHAT_SETUP_GUIDE.md](CHAT_SETUP_GUIDE.md) (it is in the CrewKit folder, not in your project).
-3. First Mate then coordinates your normal engineering workflow.
+3. First Mate then coordinates your normal engineering workflow. The prompt also authorizes it to use specialized agents automatically for that session (scope and approvals are unchanged); use the prompt again in a new session.
 
 Detailed setup rules live in [SETUP.md](SETUP.md); this page only starts the process.
