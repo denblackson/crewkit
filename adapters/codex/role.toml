@@ -1,0 +1,4 @@
+name = $name
+description = $description
+$restriction
+developer_instructions = $body

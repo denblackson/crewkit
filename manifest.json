@@ -1,0 +1,17 @@
+{
+  "version": "3.1.0",
+  "python": "3.11+",
+  "profiles": [
+    "base",
+    "backend",
+    "distributed",
+    "web"
+  ],
+  "adapters": [
+    "codex",
+    "claude"
+  ],
+  "tested_host": "Windows",
+  "graphifyy": "0.9.130",
+  "playwright_cli": "0.1.26"
+}

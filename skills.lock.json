@@ -1,0 +1,1147 @@
+{
+  "web": {
+    "impeccable": {
+      "source": "https://github.com/pbakaus/impeccable",
+      "revision": "f62fb69834780a3794a15656a1121ed51e915c05",
+      "license": "Apache-2.0",
+      "modifications": "upstream intact, reference only",
+      "role": "web reference",
+      "triggers": "Use when the user wants to design, redesign, shape, critique, audit, polish, simplify, harden, animate, or otherwise improve a frontend interface: websites, landing pages, dashboards, product UI, components, forms, settings, onboarding, empty states, and native iOS or Android screens. Handles UX review, hierarchy, layout, typography, color, motion, UX copy, accessibility, responsive behavior, edge cases, and capturing or documenting design systems (DESIGN.md, tokens). Also for making bland UI bolder, loud UI quieter, or ambitious visual effects. Not for backend-only or non-UI tasks.",
+      "non_triggers": "backend or unrelated UI",
+      "dependencies": "bundled markdown only",
+      "permissions": "read only",
+      "external_calls": false,
+      "compatibility": "manual both",
+      "conflicts": "skip upstream scripts and setup",
+      "profile": "web",
+      "verification": "metadata and local reference",
+      "hashes": {
+        "SKILL.md": "a11f791e6224801ce30ccc89ddb29f988634bd5fa91b46b61538a40397893343",
+        "agents/impeccable_asset_producer.toml": "4dbdb0cfdc2466961da6b22d200f3ec7bf8bb47c27448a2e6e3c03cdbf589831",
+        "agents/impeccable_documenter.toml": "4df1e09feae14414edb13c7c49b19b11861dbacba16426e93a828f700dfbada5",
+        "agents/impeccable_finish_reviewer.toml": "0688c1c01766347d67037553d613076648dadca36e7b523f52e45fb260ace8a8",
+        "agents/impeccable_manual_edit_applier.toml": "44347268ba592e436ca3a2362a81edc40c61aeef67cb3e9a3cb0e20f50967bc8",
+        "agents/impeccable_motion_reviewer.toml": "0067e7d3c4f52e8ff51ec94b960e2bed3917facdefee1ff91a4f1471fbd158b8",
+        "agents/openai.yaml": "ce9967ad70f99cf04456f3347c266723c2fbbb600267d10a822b7cd20562c321",
+        "reference/adapt.md": "fa68e46b9d163923717da6b3826782ded4a4d32434553994b5dd10bdf08d7399",
+        "reference/adapt.native.md": "2455a2613e1fa29b986521c73cbad9424ccda70ef6cbe505779dbca5e16272a2",
+        "reference/android.md": "43780abcf10ac12a569d98001ae38af2b337727a0f7ce66268246ac1d54b5d34",
+        "reference/animate.md": "e9309714d669e197e953ff0e6d62d707d8f4bcfe17772ccad50a2da37d4c1be1",
+        "reference/audit.md": "2a6e4065324cf78ac8ab1ae70f50475bf557253eb8ab571479e8f945578db256",
+        "reference/audit.native.md": "03680c420e8398808fb36dc4f89fab408819f3721bf70868a1ccf75a75c055d9",
+        "reference/bolder.md": "e8b19038cf77f744939b7052aa861f703e55207f507e9f180f0a6e5bc31e28f7",
+        "reference/clarify.md": "173dd66abe65633910dcb04a51f40d6ff2a793f87088f022a02fc4cad24dd133",
+        "reference/colorize.md": "bc5f71f1129d0f2c310d913d07c8dc609a1d25644121bd78c308f42d52a0b9e9",
+        "reference/component-review.md": "10489e5265e49a4ef2737cd0e674c149ed41e1f703efe922e53ea3c91e833427",
+        "reference/craft-floor.md": "af89bf8e7209a4b35dec426ccab416cab543bd84740b729c42c10e309a6999bc",
+        "reference/craft.md": "9205e222bc6565b37fb504ceec93233c2d2a456802b69d16e6b1c44723907c4c",
+        "reference/critique-rubric.md": "ba070404e3f61c62b40c25a5d096b803825408de12a0fbb559b1587c89692866",
+        "reference/critique.md": "fdb3bfcb8620895b112ed39d9b7096f1ca4471c4bdc0fc2f60cce132db1fb7eb",
+        "reference/delight.md": "098a891028ce59c212b747d3c70468dd750aff7053a703d1336045ed31e0da7c",
+        "reference/distill.md": "dcf3b5ccf15d5d048114291129685faf9639d15f4def15ab0a68e4acdc1ef94a",
+        "reference/doctor.md": "2d9d59bddb5cc675339f7558232414d2dcb89770c046b2e1f2a24c90d2e1204a",
+        "reference/document.md": "b702eab1469db230242c0dba3a59c60e8784283f2596e8e591aca60ab329f223",
+        "reference/extract.md": "5477ae97189e5c1236cee71a25a5ae50014429a5a2e6da28355c8021a6cdeddd",
+        "reference/generate.md": "cd40ecc22ca35a44a48766013b13953a2b99f0c5c7e8548412ed3524c13de700",
+        "reference/harden.md": "4167eb7fc456cdfe09ff0ac2dbcb5e59cee57e590137aab6cc8ec08aafb6d775",
+        "reference/hooks.md": "530e32ae1582363ae3d77ed292c1bd9d6ccda23c09c37e75cb5f1b3ac8a2a81d",
+        "reference/init.md": "e4c8d238994978b49d2a57071a473127ba9cf7804e59892c230aef028ba487f0",
+        "reference/ios.md": "40c87038b5f75147a5952a96237acf312a327bf70c1bcd8e0a5f064625ae9668",
+        "reference/layout.md": "0bc7d7971b3edf2acd0580e847458dc6d84129d90715b452799ace3bed815c7c",
+        "reference/live-setup.md": "13096bc58e6ed3e074ffd55cb6113f4eb7c0c12c50903aa4e71a7b5e225a354d",
+        "reference/live.md": "44316d1aae634701f6a301020a041e53e7f8cb0e5d179f279bc667e8a44036f0",
+        "reference/mode-operate.md": "7a52dd7a94ee75f6ae89542c86a1b6e1d306812b16e0d9dbf12d4acad44d148b",
+        "reference/mode-persuade.md": "21e78c8a77badb3f83290cd4577ed3b24bd4dd3b57136d7da75733d4f3ee9ac0",
+        "reference/mode-read.md": "a569989e6a3d6453b4c45e9474e162a15cc54e11732ac6baa7990a6e7cccc0b5",
+        "reference/new-work-comp.md": "2b7e988b3e77edfd5dd5fd0c23fea04798df3ec1e34f9f19123857f870aae0b3",
+        "reference/new-work-world.md": "6a8d359469e548fa2678dfe5998513279333f165f427756682106b147fc76fdb",
+        "reference/new-work.md": "a4c130c1e8208c3135426c0e19ffe1d07be1d563c83a67d545f896681557d8d1",
+        "reference/onboard.md": "fde093391d5b8ce6a68c99c60be993f14486ec6be0bc12415fdc93b39c56c192",
+        "reference/operate.md": "66db3c97508195074f8dbaee1bf964dc69424c99d3d0ac2b65bc8ceac966e37f",
+        "reference/optimize.md": "092c85e5a644e6e528aaff0f341ee1ed57e012c195162fef0a5fc97605f9bb73",
+        "reference/overdrive.md": "ad0465df104431974d2cca39a910c84c72afad3addb1ddd4c8bf418dffdb653c",
+        "reference/polish.md": "447c77b2b623b9a59c40e8df5c6c4e5faaf80cec17295be9099d9c8d9c37f851",
+        "reference/quieter.md": "e3bfcb08302cf14347f2a09de6460b1ec8df12dbf2c7d8474bede9a159298c3a",
+        "reference/region-map.md": "778cedc9199b407d3e23fa1041e38d548b00b1101a33517aa2a2eb299f9d0edc",
+        "reference/routing.md": "fcd398b3e342d116dc28954cd57013b092d54ea5d193505990555b642ea35a5c",
+        "reference/shape.md": "e037e5165c316255fde107dadfbdd34aaf9064941c751a066bf57014d48e2317",
+        "reference/typeset.md": "f943b43e009cedb13e97ab3c44049950b905b36b4325cfefc2155ea810d1b626",
+        "reference/visualize.md": "ac820f7a2ae6529ea766624278981132a35e2c268284c76e7738a9b15537df11",
+        "scripts/command-metadata.json": "c6dcbeed7f13152205ca022c8f24d08683770835083f0a7325261c1c2d5f215c",
+        "scripts/engine-checksums.txt": "0f62be98c57525e90bf2775264b24c0fb2d672359c44b904893b1aed03df0a6e",
+        "scripts/impeccable": "417cb5fa7833da0c4e5342a5b7ee50df9e6eda406983f4410eff88ac3ec57f1a",
+        "scripts/impeccable.cmd": "9816c839c91200b3e23ddf3f82b851d92fccfd4faa2dbabdb87cea2cf019a83c",
+        "scripts/live-browser-dom.js": "4b379aff87ce0f485008a2b6a0dc711d00a869f5cf0ec2459279d6364fbf0c9e",
+        "scripts/live-browser-ignores.js": "ba8905ab865fde5162e34fc17eb80eba26cc990b319b14a6eed6ca89fd491897",
+        "scripts/live-browser-session.js": "e042339a54d4521fc47555b602013ed5b51410ec9d7d8878d99a526f5f237f68",
+        "scripts/live-browser.js": "32d7e87a6ed29afa8a46a08e086268ad20894ba9f838cf4da6fa9b1aa71b6a8b",
+        "scripts/modern-screenshot.umd.js": "bb36665889124a0b6e15f16045265737449c3bdcf2712cdb08af3cfa01563e2b",
+        "scripts/VERSION": "a7f94bf3ea19f1e365fe391914734285127f1cd84e2bdfc74c244d81774910b6",
+        "scripts/data/font-index-failures.json": "835f19a0a3812f3652dd6979a2ce5597f654fd01f26e1b420b92d5f42b997ce4",
+        "scripts/data/font-index.json": "47edbdfaf27073c47033d1ac7dfee881be49e2dcbda7671d1157300481dde6da",
+        "reference/degraded/asset-producer.md": "cf726ce0c7dd1005078fbf560745d4114afe363319648cc9de42d1536370d117",
+        "reference/degraded/documenter.md": "5a175082e1357b20cbf25c965e18b520700aa441d9fdb76757cc43fc590b9305",
+        "reference/degraded/finish-reviewer.md": "905e318d3664baae7ac01afa8d52446e8e9aff92ed549a582cd71f6569411ae9",
+        "reference/degraded/manual-edit-applier.md": "b154f8c87b6b9fb824ccb37691acf2e08f8aab5e554317736d11089b169fe179",
+        "reference/degraded/motion-reviewer.md": "363003cd992724abdec08c30d54e79e33829d1938b5f875a7770be98d15e043f"
+      }
+    },
+    "animate": {
+      "source": "https://github.com/emilkowalski/skills",
+      "revision": "8660acef2380863cd8a6f40febd208e4f396d0d2",
+      "license": "MIT",
+      "modifications": "upstream intact, reference only",
+      "role": "web reference",
+      "triggers": "Build an animation from scratch, making the decisions in the order that determines whether it feels right — should it animate at all, what purpose, which tool, which properties, which curve and duration, how it interrupts, how it exits. Writes the implementation. Use when asked to animate something, add motion, make a component feel alive, or build a transition. For critiquing existing motion use review-animations; for auditing a whole codebase use improve-animations.",
+      "non_triggers": "backend or unrelated UI",
+      "dependencies": "bundled markdown only",
+      "permissions": "read only",
+      "external_calls": false,
+      "compatibility": "manual both",
+      "conflicts": "skip upstream scripts and setup",
+      "profile": "web",
+      "verification": "metadata and local reference",
+      "hashes": {
+        "RECIPES.md": "129cddcba35dedacd307ef2de7f2c71e6d23efd9c1756dde44168241207581f9",
+        "SKILL.md": "939215f29270167564e16538112ab4c4a344427665afe4c8d30cbf5b1d7c5e79"
+      }
+    },
+    "web-design-guidelines": {
+      "source": "https://github.com/vercel-labs/agent-skills",
+      "revision": "18e8440f8e9eebe072fe1617bf19af957e942a97",
+      "license": "MIT per README",
+      "modifications": "upstream intact, reference only",
+      "role": "web reference",
+      "triggers": "Review UI code for Web Interface Guidelines compliance. Use when asked to \"review my UI\", \"check accessibility\", \"audit design\", \"review UX\", or \"check my site against best practices\".",
+      "non_triggers": "backend or unrelated UI",
+      "dependencies": "bundled markdown only",
+      "permissions": "read only",
+      "external_calls": false,
+      "compatibility": "manual both",
+      "conflicts": "skip upstream scripts and setup",
+      "profile": "web",
+      "verification": "metadata and local reference",
+      "hashes": {
+        "SKILL.md": "360b1240acfffa95e76373db9f837a1f28aba8f6d4c361e3d588be0eaefaa070",
+        "references/command.md": "d246b026f4f29b5823a9cc857f9edf3d2507002e055e32040cadeaf3b38e0234"
+      }
+    }
+  },
+  "local": {
+    "ask-matt": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/ask-matt/SKILL.md",
+        "computedHash": "e5404aef8525ca0c8fc76692567a38dfdd5d0cc1a9f8d47c02c18f29f60d92a6"
+      },
+      "revision": "sha256:fe653c3ccc8ba28b7423b579e3dd28348b7ff9bf424f8b6db1c6ca451b0fe5a0",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Ask which skill or flow fits your situation. A router over the skills in this repo.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "PHASE-BOUNDARIES.md": "4e2a891beb182df8c2eb2a7dfbff20ba43ae008d29c77ac41b005181018f7ccd",
+        "SKILL.md": "60740f2c9b2e9e81d1b2ef18f1d9a458be7b8b72fa5517ca52e00d6ae5b3e149",
+        "agents/openai.yaml": "d30cfa5b0e84e2ca10b8d263b9dfcc13c3aa089ae6bc26096bc549fc037d274e"
+      }
+    },
+    "claude-handoff": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/claude-handoff/SKILL.md",
+        "computedHash": "c0fa5d0eede556bc7809c8461a25ec2c7db5726f338970458aa7bbf702b8ea8c"
+      },
+      "revision": "sha256:0151f8dad3864878cf5eebc1b06efcdacb7107a9a2e176b9eeb2b7514365a0f8",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Hand the current conversation off to a fresh background agent that picks up the work immediately.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "76a6c2895a64f1e6d05ceb3dc49d3b02a319d7c8ff02e5e02c566482c181a7cd",
+        "agents/openai.yaml": "c49d051126b7ef690418b431a4317298a5bbb2bcf4cb0661d3a06f115ce12263"
+      }
+    },
+    "code-review": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/code-review/SKILL.md",
+        "computedHash": "b4f17857c85ca60af1df7d0b623dd03c2a48419f6123e714f3d9748ca744a1bf"
+      },
+      "revision": "sha256:3d3d840fb801f33d4903385885ad3856e59fa433d289549538e22d13b278ed6f",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \\\"review since X\\\".\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "code-review spawns two agents",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "47f4e52c21694def9c7c11cbfbf891ca35eac7a93e395797515be3c8a409ae50",
+        "agents/openai.yaml": "3f72329747a916ac8ab2b4004490c79e1be6774a8a83e5b258d6ddc7e866abfe"
+      }
+    },
+    "codebase-design": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/codebase-design/SKILL.md",
+        "computedHash": "caea3cb8a8281ff829fd1a2b985044e77601b62f301adf43f689ccfc74c15f6f"
+      },
+      "revision": "sha256:4f52e63511e28336e556f70f9eeb625db86f351d2ac0905c7d7fe0ceb2af56a1",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "procedure",
+      "triggers": "description: Shared vocabulary for designing deep modules. Use when the user wants to design or improve a module's interface, find deepening opportunities, decide where a seam goes, make code more testable or AI-navigable, or when another skill needs the deep-module vocabulary.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": "base",
+      "verification": "local inventory",
+      "hashes": {
+        "DEEPENING.md": "a67260cb384580b60430486edeb47a6e656ea5f8a42b7196b24461459031f00c",
+        "DESIGN-IT-TWICE.md": "4c3b083988c0b34449dfef3f4fcee963e3d7fc614c71beacfaa51023f1b24d78",
+        "SKILL.md": "2c20617f87ec8af6a434859f381b2f061a69b530444e74eb39e78bb016a6d1e2",
+        "agents/openai.yaml": "967df5c80a2a00e8fea9ce0e7914fb57114c93d16baa3b7743347a4dfeed61fc"
+      }
+    },
+    "diagnosing-bugs": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/diagnosing-bugs/SKILL.md",
+        "computedHash": "dcaaa3eb81195329f65f27574d9a67dc776160dd2e4d7798d1afb1e4a5f3695a"
+      },
+      "revision": "sha256:a7dbdd6be5906d92ff63cb84f8d491f5a509b7cf228adfa72948b56e62d36d8c",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Diagnosis loop for hard bugs and performance regressions. Use when the user says \"diagnose\"/\"debug this\", or reports something broken/throwing/failing/slow.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "77f3cf31bc99b2f49af943222526531fcc9fc41d047626d3640e875e85af3e84",
+        "agents/openai.yaml": "167ab1659754b8c53706ecca7502ccc7fb219ff14f0c36bfb1db05ae31a8ac58",
+        "scripts/hitl-loop.template.sh": "063ef14e7212113c7778258172e7c76e963926963e448934048f505d6e576e8f"
+      }
+    },
+    "domain-modeling": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/domain-modeling/SKILL.md",
+        "computedHash": "336547f3ff285e822fc70b69b170dc58bceef9c8ed5fad18de0046287d6be837"
+      },
+      "revision": "sha256:a402a800a7f169e911c2da5a95d1fa054087c43bd15c0acfd1ee070dcef94bec",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "procedure",
+      "triggers": "description: Build and sharpen a project's domain model. Use when discussing codebase terminology, writing or editing a CONTEXT.md, or recording or editing an ADR.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": "base",
+      "verification": "local inventory",
+      "hashes": {
+        "ADR-FORMAT.md": "b7021c31a1c2485b07356a8110fd1fd1ae4facbab3e210983789f425f867d95b",
+        "CONTEXT-FORMAT.md": "6097d3a11b96be24425091ed6e8a744c53644d3685455b2d828100f1853b9b89",
+        "SKILL.md": "327a2b50620e2fd70abc6893cd6965e76b20f8d0adb0dc2c8d5eb3845efb643e",
+        "agents/openai.yaml": "ce496c77c77a090877bff10f198c9770fb52e23088351350ea0826380f948ff8"
+      }
+    },
+    "git-guardrails-claude-code": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/misc/git-guardrails-claude-code/SKILL.md",
+        "computedHash": "fa22f1aa2708d95cc3149640f33e085381b184a0322609930f7971c1dca11835"
+      },
+      "revision": "sha256:6cdb69554521c0098e29905f487e4e69f644808e8e97d099f7bbd1b3ba2268b1",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Set up Claude Code hooks to block dangerous git commands (push, reset --hard, clean, branch -D, etc.) before they execute. Use when user wants to prevent destructive git operations, add git safety hooks, or block git push/reset in Claude Code.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "9d61d0d19e2858aea2c208e53f8dac983024577da8e78be63f2656b9e2a2c3aa",
+        "agents/openai.yaml": "d3fe8a187d164a616cc40fc741fc98208ec7ca2c2ee28a76f2efac223d9135c6",
+        "scripts/block-dangerous-git.sh": "bb5dc3a96ae81924ff3b88b959979b4eb68b7810f6fa9bd395fb8f781e0d8c12"
+      }
+    },
+    "grill-me": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/productivity/grill-me/SKILL.md",
+        "computedHash": "5e0c683385eafd83f106ac6c9d67dfbbfe5aa4b3fe65aad114eb1055a99c818f"
+      },
+      "revision": "sha256:80affdb867f973c7ec50cd2aa57ad5a23b416ad8a5e8cad612f5d72322c2f0e2",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: A relentless interview to sharpen a plan or design.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "c27d329f36efa131f1a52f5ae46e2c201a9ee50ec3410d1e83f39f663ba3c5af",
+        "agents/openai.yaml": "c03a1eee1161bb70ca360b3d17705638b93bc8eec41319732725dc05a53196a5"
+      }
+    },
+    "grill-with-docs": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/grill-with-docs/SKILL.md",
+        "computedHash": "a610223c9796f755b603f15ec114849a4b38b9ba3006acfa9bdf3cc56dd44dad"
+      },
+      "revision": "sha256:50246f92af2b8126b1445427ca2e590648635dc19cd772745d23960a8ba0c137",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: A relentless interview to sharpen a plan or design, which also creates docs (ADR's and glossary) as we go.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "acf1af3ed3db681c7b9d15aaad24251c344c6fd75e1151c3f19311e8ebce853d",
+        "agents/openai.yaml": "81e6af95559517a292767439da8f46a468b4d88a6773a3316d511a428eb16ff3"
+      }
+    },
+    "grilling": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/productivity/grilling/SKILL.md",
+        "computedHash": "4fa026e5979770347b3357ff5139e1e41d21c3a9f7335e9cd2811cb5b8d32f2f"
+      },
+      "revision": "sha256:f0972f982ff57e997b7b4cb489a69a7cbfd560df6fca6bd4049e58229714da40",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Grill the user relentlessly about a plan, decision, or idea. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "10ff989e7498b23b5acb49d5048f11dcd906757d2f79c5cdf8a00001381296f2",
+        "agents/openai.yaml": "ad75163922ff8263acdd25ebc37420e8fcf1fccb93483fd5742e9bd26f5c45f6"
+      }
+    },
+    "handoff": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/productivity/handoff/SKILL.md",
+        "computedHash": "9ea2a5de5ca2d717f913356de982fdc4fe27d28a300c16598cd43a4865491008"
+      },
+      "revision": "sha256:777df609a51c9159e22df5d8c6e9d4367c6f253fceec3aa0255a04d1cc408bb1",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Compact the current conversation into a handoff document for another agent to pick up.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "d85860036fee28403d9102c0996245658333255d7684c88f25e801a68c522385",
+        "agents/openai.yaml": "deb645c801764579994bd23d1954aa991ef1d0d55bf30043d47ada631fcff5f4"
+      }
+    },
+    "implement": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/implement/SKILL.md",
+        "computedHash": "130cac2d72bfde8cd526bf3b754211e2fe00e84bc4d9f9c56f749b9541a3afad"
+      },
+      "revision": "sha256:e8cad10fab957a16126eecfb7dc6ebd230ec7769f62c90eb53a6babc402b33c7",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Implement a piece of work based on a spec or set of tickets.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "289fdcf7f15b2345fe5bf4694740f7c4b0255c7968e4ea34323db3d602122de6",
+        "agents/openai.yaml": "8494f83602c58f8ab33d047d0516cdb90b8c29e6d564de0cef810daaca378bcb"
+      }
+    },
+    "implement-spec": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/implement-spec/SKILL.md",
+        "computedHash": "1bbece7b74c00d938ecb79e2337310d8c3c2c307b48f105026e161601b1c6be8"
+      },
+      "revision": "sha256:940862502246bb4e4f6af5f7193323a734bac329f309ef2c8ffa958ef7b1f01c",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Implement a specification in code.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "2684b40dfc2519a3db81c3f4f06c78056c71cb8e0660e8fb99cfb308f0edeb9e",
+        "agents/openai.yaml": "3f7f8a55426d174c0fbe13405633d130a23e14a7b8e3157e1ba88da84c41c2d3"
+      }
+    },
+    "improve-codebase-architecture": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
+        "computedHash": "016f12709bff30a27419e8add978a9be70f5ca1fb6738b3be6793038e0aba631"
+      },
+      "revision": "sha256:5f9eeec141cf56b99015500f87d8d59b095884d1cbfda84026a8534fa163c685",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "HTML-REPORT.md": "870acb4262373ae536af7d1f4a9b56d33e7e7faa632bd425c09edb4f897fb828",
+        "SKILL.md": "4444389e2d5692573021aec9eb585c9c218edd24cfcc6d7fa699de6329b4ccee",
+        "agents/openai.yaml": "6b69701fc3f4f31ec626c1ae5c090dc5c640fab147a63be81b575c2f9c5231fa"
+      }
+    },
+    "loop-me": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/loop-me/SKILL.md",
+        "computedHash": "d7fbcf41b5af203a6f2a7937afaaaebdd9941b0aa4cc3654b52daec01d3fb564"
+      },
+      "revision": "sha256:f79e209ab960c2e6db002ba90c20fd035af45e7d27c08607dd7c5972a3a75991",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Grill me about specs for the workflows I want to build, within this workspace.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "97b4559e25cd271abf2bf354be50285b83bb398af72107eac11302f5fe9118cd",
+        "agents/openai.yaml": "ec257a7995d8eba46b6a95471f5fb569798aa975a1b1c438542b1a9c82bc33d3"
+      }
+    },
+    "migrate-to-shoehorn": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/misc/migrate-to-shoehorn/SKILL.md",
+        "computedHash": "7d31e494a384d1a5b88d1dec6e1f50e673ef1a60f7b0b6e92babfbb242f79b62"
+      },
+      "revision": "sha256:13e767b3a994bcf1928750a76596e542020ccd45b1d14a525cc157c9efdd6882",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Migrate test files from `as` type assertions to @total-typescript/shoehorn. Use when user mentions shoehorn, wants to replace `as` in tests, or needs partial test data.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "de4da4c11d924fac79c924b2ee3d2db4a5cb98386eb490a599119463d036ae72",
+        "agents/openai.yaml": "43d8fbb6347d771e82eb866bae6987acede6dc1d16d46b9c69e2b06930771180"
+      }
+    },
+    "pr": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/pr/SKILL.md",
+        "computedHash": "955f1e70167dc12e928d80bb22f51b9c4825d2477e949adf83c54d42eaf7aff5"
+      },
+      "revision": "sha256:168d6ca2d7fef56a36bbc5caa81c4d6208fa79c57c05eb2fff75cc5a1fcb5d77",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Use when writing a PR body.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "CREDITS.md": "d11be215cc3759c29619338303e962e487a4c15dc074b5791b5492fb819e9109",
+        "SKILL.md": "e91dc57fa0ee1d8d2fd35562425c943d377f0acdfba6245858a619990fcff0e8",
+        "agents/openai.yaml": "33b71355c3ec06963d9a276baff9e9bf89a1ac69a5b9489a368c95021a8d6cc4"
+      }
+    },
+    "prototype": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/prototype/SKILL.md",
+        "computedHash": "62979fe039ef64407b258f8824db41b9185f788638747df803032df4153c2aae"
+      },
+      "revision": "sha256:bb513f4e9b7d2e78006f138fac014b1b05cbaca577c8c2225a5617934d9b3384",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "procedure",
+      "triggers": "description: Build a throwaway prototype to answer a design question. Use when the user wants to sanity-check whether a state model or logic feels right, or explore what a UI should look like.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": "base",
+      "verification": "local inventory",
+      "hashes": {
+        "LOGIC.md": "8d7e31de7ce73b8e62f207e3f3ecbd90a7a54fdc728f8965f5f0739976f9959a",
+        "SKILL.md": "714de632d116bb73f65cdb5a882db15b9369a6713b9a47c0fad827848f0bfbe3",
+        "UI.md": "5ea83263ba72174c9055d58045f053d6577c0db6802c1e15bd1468dd16f78a0b",
+        "agents/openai.yaml": "cc1ce1ceaba1442c431dc76abb84b271ad72ecb94dcefee53130df742dc11787"
+      }
+    },
+    "research": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/research/SKILL.md",
+        "computedHash": "2c8b768d5f0309eaea9f92ef740101e813645b39aef88fb82733a52eae23dc0b"
+      },
+      "revision": "sha256:f6fb2b2f4bcafd2fd7408b50175640e2e9e3696256e4700ed4497932d772d0c7",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Investigate a question against high-trust primary sources and capture the findings as a Markdown file in the repo. Use when the user wants a topic researched, docs or API facts gathered, or reading legwork delegated to a background agent.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "985569f15739c713d6784887c3d186d4ef9ac85bec5ad9c068d25bf0739928e4",
+        "agents/openai.yaml": "73840328dfa6b689d81ee645d8aaf8570a0cc44d64a32b119ea6091d2828d412"
+      }
+    },
+    "resolving-merge-conflicts": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/resolving-merge-conflicts/SKILL.md",
+        "computedHash": "436698459190d8e9f03dc32ada08401b56e352fb6a19bf71a2227fad8b80d98f"
+      },
+      "revision": "sha256:3166924d3603e18fb0022da66c9fd1e0f454d5e3f22a51d86a7076b1a3d5753d",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Use when you need to resolve an in-progress git merge/rebase conflict.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "9d8114f8ef0b31f535a265fc05c364bd8cf2e2895a830040e06c22acb11f54b0",
+        "agents/openai.yaml": "ad953099f6df6fe1b1e6e395ce38dfab3eb3a4e37461cfb318b0e81a32a35b4b"
+      }
+    },
+    "retro": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/retro/SKILL.md",
+        "computedHash": "e63bb774fba4e601edfffc56bbd5c938d76c8faa2dff49456dff3b1e679cd3b6"
+      },
+      "revision": "sha256:beb94f1b4ffce698651847d66b81bc631a5b37786e577feebaa9515694efffd3",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Conduct a retrospective on a coding session.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "319aac46420756ec9a1a7e09fe87272dccdbd0559a2843286f9622011a0c9af0",
+        "agents/openai.yaml": "61afaa61443da49b3ff8fcc9d04735362bfec03e213791226134a3a21a9c6fd3"
+      }
+    },
+    "scaffold-exercises": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/misc/scaffold-exercises/SKILL.md",
+        "computedHash": "0f8154a7be9fc5ebe6ae0550d520259fadfdd512c166cb7f137f8e697aae4017"
+      },
+      "revision": "sha256:8eff061c9a38ee66ec28f832291b736cb916c4f6dbe0fcf686f34b1b3cf45ad1",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Create exercise directory structures with sections, problems, solutions, and explainers that pass linting. Use when user wants to scaffold exercises, create exercise stubs, or set up a new course section.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "75f5c9d771606fb9762f16522efc954df11c324f87148d8ff069bce166257de9",
+        "agents/openai.yaml": "f3ab550f1077150f0fe728fe3ff187e8672f4df7eedc7f233cdd1a61f347f1db"
+      }
+    },
+    "setup-matt-pocock-skills": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/setup-matt-pocock-skills/SKILL.md",
+        "computedHash": "a45163cba56f72f5f224c46557c047d51547147a29e383e5a769ec39eecd1188"
+      },
+      "revision": "sha256:84926520ca1274fc9f5c28e00109e012fdb596493bb237996f538764ce3a94dc",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Configure this repo for the engineering skills: set up its issue tracker, triage label vocabulary, and domain doc layout. Run once before first use of the other engineering skills.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "domain.md": "19f59c9e72afd05199a79f82500baae05f0c445528636282dcd4400da3facd54",
+        "issue-tracker-github.md": "0809582ea8cf5f91fd72ae2b59aa62a07c1236ad194ef7dd40d9e2f01c3e753b",
+        "issue-tracker-gitlab.md": "6fe462c8dbffdf90e66d2ee62f6fa74666d777d0933c244e2a22a295848cb3ab",
+        "issue-tracker-local.md": "a604b658f0730eae3107671b09323ed8382bd546e82dc3bedc265bccbeb35021",
+        "SKILL.md": "0e6e3f403be62ea1557a82f1139c9593f5540fd1bafc038c1c22d91cfb27e1db",
+        "triage-labels.md": "493d08d7a8007d3604cdf64d45717045034a5037c9e9917bae1ad9340fad75b8",
+        "agents/openai.yaml": "53d0bf3786862a1cb5013ca78f12013b166d0819823dae0d3f9eb13eee2acdf2"
+      }
+    },
+    "setup-pre-commit": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/misc/setup-pre-commit/SKILL.md",
+        "computedHash": "4ae1ad6988eb61dbc600627bc12e061215d96ced504632d00f0d9de5905eadfa"
+      },
+      "revision": "sha256:2870e69b479a647095a1ad91bd4fe00caa950907af5a9c7c07eedc5e0ff18d3b",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Set up Husky pre-commit hooks with lint-staged (Prettier), type checking, and tests in the current repo. Use when user wants to add pre-commit hooks, set up Husky, configure lint-staged, or add commit-time formatting/typechecking/testing.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "c9819d7f1e3b198064edc1faa3154224ed67395e9f07f5d3cea4b67cf0a11a98",
+        "agents/openai.yaml": "946bfa9a3cab905f4241d8dcc127a11fdcf2994027b87e198f26f7e65d88f727"
+      }
+    },
+    "setup-ts-deep-modules": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/setup-ts-deep-modules/SKILL.md",
+        "computedHash": "0b0e7124ad1272d59e44bcb4224275e76421351294a91480ada62234158c1023"
+      },
+      "revision": "sha256:b9fe0ebcf375d9759e3af8934bc19414c416e248ff5da60a177945faf17d47ca",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Wire dependency-cruiser into a TypeScript repo so each package is a deep module, with implementation hidden in subfolders and reachable only through its entry-point files. User-invoked.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "dependency-cruiser.config.cjs": "d80c982bc496ff6fb65c91bfa5b3ffccd64396cd488f556779ce3f1bd770f376",
+        "SKILL.md": "846be0f42b6bfc8a5d2619464bb801478bc2abf2b3efc5f69d1eab6c300ce2d1",
+        "agents/openai.yaml": "bf3d58c59b0e68ef3b0287ac3ab3d165b066dfd31e146ecf278e56e4df664610"
+      }
+    },
+    "tdd": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/tdd/SKILL.md",
+        "computedHash": "c1ed8cd854c64d4d226097255d3fa662dae4a758a1462fadd63cc10e413d88d7"
+      },
+      "revision": "sha256:b6c2dee72bbda2c53e2d97b698d2eabfa063e66ec9d8592b1e8220e95e44ab61",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "procedure",
+      "triggers": "description: Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions \"red-green-refactor\", or wants integration tests.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": "base",
+      "verification": "local inventory",
+      "hashes": {
+        "mocking.md": "73a10b6a26b56197c738a764c1e4205af98c74553f4a713795997f6bc35b917d",
+        "SKILL.md": "cb01f66bebfaa25fa1f88e6b7e769cd9fd9f35b1120b8563749820738814c927",
+        "tests.md": "0b401f98bd3684d2fea6440d6946afcf8f5f68ac6a65599dd7a2b90dd9f02eb5",
+        "agents/openai.yaml": "f8e2afc1fbcd6a6e1178c30f290ca9f2286c949a0b74b8b68fd14f198b78ebac"
+      }
+    },
+    "teach": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/productivity/teach/SKILL.md",
+        "computedHash": "d5f74fa9a34961cf4df339019f7cd1ebf84163cf8b789829be26342e5ceba5a1"
+      },
+      "revision": "sha256:ebd11242ed1f5d36be285c7a348ba326f49c123d2863d65278facddd0ecf5152",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Teach the user a new skill or concept, within this workspace.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "GLOSSARY-FORMAT.md": "22f851b265a3bec5a333937cc7ff1250136c9b6512787ae2eb51a2a14e35c341",
+        "LEARNING-RECORD-FORMAT.md": "d49c754ea416a075534d0ba1428a0beba1327ae527c2d1af0333908d08e25d05",
+        "MISSION-FORMAT.md": "44ea82d5f57a626086bde99c70cd229cdef67998e8502c1cbcd50504f57f989a",
+        "RESOURCES-FORMAT.md": "377e70f83d41fdc2623037410600194655a2f7df41000925c24cc437da074ab5",
+        "SKILL.md": "fca2ff0d03432a44909ce8e7ee292c242fd6be4fdf79884c2fd0f8a7021bc1fb",
+        "agents/openai.yaml": "80e96a4d492ad8538e609672361e8543b69e7b22ce83be0efc2e5532472ede69"
+      }
+    },
+    "to-questionnaire": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/productivity/to-questionnaire/SKILL.md",
+        "computedHash": "e2cb00bfeb4243f1384bf7e106185ccb69fd7d45ff6a3b04bec4102f505aba31"
+      },
+      "revision": "sha256:a52ab3e4a0e6a8a5391ca1caf8b95b5d02c600586b5b0f983e0533ac209911bd",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Turn a decision you can't fully answer into a questionnaire for someone else to fill in.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "3fa133c70f358f1506a93446501d4053b829b53d9dbc9906acc69606f5773138",
+        "agents/openai.yaml": "0b5ed84d805809777a15371c946a70f98321e3c6400fce5fcd74df71d40e860b"
+      }
+    },
+    "to-spec": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/to-spec/SKILL.md",
+        "computedHash": "0ee8caf20fc7df94db53e76f42588fb01eee88c6f8dc97e7a3a0565be8978e74"
+      },
+      "revision": "sha256:5a6bfa377846fc714056826c74a0d1d445dc5725113d2447fcc6a0d3c508deaf",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Turn the current conversation into a spec and publish it to the project issue tracker: no interview, just synthesis of what you've already discussed.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "b713064ced662bf198a76a0be03dfae6e5b9c4afe1d1259dee2db75fd34f69fe",
+        "agents/openai.yaml": "55037139831219743dda1f716fe69eab3366e922529f69cc988fea3b1d34c74a"
+      }
+    },
+    "to-tickets": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/to-tickets/SKILL.md",
+        "computedHash": "4aba8639f46b55ede011866f83e9e87ae10482b72c14848389e5801eba0b37bf"
+      },
+      "revision": "sha256:a2961894a883819e70c255b066b02de979a07aa7d09e0929205d1c433fbfcbb4",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published to the configured tracker (edges as text in one file per ticket locally, or native blocking links on a real tracker).",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "110dd006285b3d164b8344c822e08d1ad8671c8bff77a2c97362309ca36ccce1",
+        "agents/openai.yaml": "e396b8caaf6cdd95c94cf707a7ca2fa5c3a04b37ae5d4301b5b360a7ff7a34cb"
+      }
+    },
+    "triage": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/triage/SKILL.md",
+        "computedHash": "363ca4f1b97ca5227d41d3973178ab301d7c498ba41b466dfe30b6163f6d72b5"
+      },
+      "revision": "sha256:42fc5757a2b917a637ee6fe08817839fc2a6e2a68686f0f26a730ee961f09559",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Move issues and external PRs through a state machine of triage roles, categorise, verify, grill if needed, and write agent-ready briefs.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "AGENT-BRIEF.md": "9160800ad5483816f5bcd7f5aa62cfb6dbb16e6343d0754b9bb739815145fa15",
+        "OUT-OF-SCOPE.md": "a48a2c63f0520eaa08cd68705030a77428e7ba6647834c7a644ad9cda396e4ae",
+        "SKILL.md": "5d97f633b3d0bbd81f58f9ba6e6029d1808e924f7a62a7715adc4d19f094aba5",
+        "agents/openai.yaml": "d930356b9f23b89361f5b8f4fef87c911b35531b15a9005956c944a1058973ae"
+      }
+    },
+    "wait-what": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/productivity/wait-what/SKILL.md",
+        "computedHash": "179a857fabd08c894e8e5b30baa7488147760ee1d58696ebd24bd4f6ead21699"
+      },
+      "revision": "sha256:9b2ad488883def03bcfad3cfc8794464960a841c3bf9bcc8f7b73cab2a958daa",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Stop. That last message did not land: re-pitch it.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "09e0c64e7a8f67afa06d736d9311b7a830d720a6601c3f74513c4a3ce534f540",
+        "agents/openai.yaml": "e0d9beddf0093b3cf05de2722699affab5d240e5950469e208d59c1f0ed91bef"
+      }
+    },
+    "wayfinder": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/wayfinder/SKILL.md",
+        "computedHash": "f53b17850d8d4d68e8b861cfc7de69580335851d7fe7bc3acdf37505f46c9940"
+      },
+      "revision": "sha256:a2b7582c967d050bd1e7ace33c04e784ec2951640e95ea121cec53d8373032f2",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Plan a huge chunk of work (more than one agent session can hold) as a shared map of decision tickets on your issue tracker, and resolve them one at a time until the way to the destination is clear.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "a6f72fb2ce1e740b9ecedcc344baa0c24fa123b53b7820a758cef43142fd1688",
+        "agents/openai.yaml": "3e698cdff8e84d0e900d8dec535060e9e6d16d923b313eefd881e958d164e37a"
+      }
+    },
+    "wizard": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/engineering/wizard/SKILL.md",
+        "computedHash": "6b98bd36db34eb5584d937b745e6e68a317afa0807a426fe8717ab196242ae70"
+      },
+      "revision": "sha256:e85ad8bad23922b104674feee44f2217fb211c695ee167a0f6a9dcc6836d7b02",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Generate an interactive bash wizard that walks a human through steps only they can perform. Use when provisioning infrastructure, setting up credentials or CI secrets, walking an unfamiliar third-party dashboard, or running a one-off migration or cutover. Don't invoke this for steps the agent can perform itself.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "bdf31d48211ea559878f95a4f344aeabf8d85897488ba564382bab0b000daac1",
+        "template.sh": "174f41adf9227dd2e4336219baaee068636c10e6e8280fcbc509dd08c27380c3",
+        "agents/openai.yaml": "b9a0f4a716a64ada207aa4b38ce53981729cde053d87a39f2d51ad2dd30d3249"
+      }
+    },
+    "writing-beats": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/writing-beats/SKILL.md",
+        "computedHash": "1d1c32479fa0774738c7baf264026e937f4a75ef7c20bd6c1b585681cadb523c"
+      },
+      "revision": "sha256:7200d1725d905498e6eed33005a62160ec528713ca40d7030706e39ff012ce2a",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Writing, exploit; assemble raw material into a journey of beats, grounding each term before a beat leans on it.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "e97b593e7ed811181013e4f22287cee79c03a99484ed7a8e2344cb5c651738ba",
+        "agents/openai.yaml": "30ad45c6d16b7e3e58d656c8d2619c68916d14b96e218de3c042cac89ef85a84"
+      }
+    },
+    "writing-for-agents": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/productivity/writing-for-agents/SKILL.md",
+        "computedHash": "831e996c177c6c5233eb3bb472a33edee2b3ce1ee5a6d7e8b696c1c3fb4eda3d"
+      },
+      "revision": "sha256:2702fbe0fb1935227eef306a7d34261e1ac138f230df4498cf9267bd94ac3530",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: Writing documents for agents. Use when creating or editing skills, or modifying AGENTS.md or CLAUDE.md.",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL-MECHANICS.md": "86f112c08d785cc224c13dcda75c0724b74bd62622cc61d4b7ab3dbbaf37f6fc",
+        "SKILL.md": "551adca942227b44192edba88acd4e8db911f0121ce58ad16944ccf6a896a74a",
+        "agents/openai.yaml": "486c388ed1babac6ea25001147b41d3ff6c8892b0128ae1b0bef8feea6363428"
+      }
+    },
+    "writing-fragments": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/writing-fragments/SKILL.md",
+        "computedHash": "e97c829457cb9119aa6a636b989b3c3e273e55c9bcf27b6d281d8132e04ca972"
+      },
+      "revision": "sha256:26d2126bfdf03199650e71dc833f254ab70e2989a8ac06a03013aa06948526d8",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Writing, explore: mine raw fragments, no structure yet.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "3228111bd68ba3c8125a9a5b1b1a1efb9485efd13dfdc938be6a1caea073380f",
+        "agents/openai.yaml": "d082f54a16e95d0eb5c3bcf3e2ff7b78b8c5b2e142c5d1b8897d7f3282adbedb"
+      }
+    },
+    "writing-shape": {
+      "source": "mattpocock/skills",
+      "legacy": {
+        "source": "mattpocock/skills",
+        "sourceType": "github",
+        "skillPath": "skills/in-progress/writing-shape/SKILL.md",
+        "computedHash": "175889218686932bda7724425b97a0a10a7679db51447c40a1a0d3a5e6f2130e"
+      },
+      "revision": "sha256:7c510f2b9be797e4bd548731e5b602cf5038ec648d4e51200156a28c66e46f79",
+      "license": "local only, upstream revision unverified",
+      "modifications": "local snapshot preserved, see variants",
+      "role": "library",
+      "triggers": "description: \"Writing, exploit: shape raw material into an article, paragraph by paragraph.\"",
+      "non_triggers": "outside approved stage or equivalent tool selected",
+      "dependencies": "inspect referenced files before use",
+      "permissions": "no automatic scripts, writes or delegation",
+      "external_calls": "disabled",
+      "compatibility": "read manually under policy",
+      "conflicts": "never override framework",
+      "profile": null,
+      "verification": "local inventory",
+      "hashes": {
+        "SKILL.md": "6f78b4e4d66544410d7c3ffe48af06b19faea6d6aa9e821164436c6d0b1ee372",
+        "agents/openai.yaml": "7f82f71f0849ada3acb686dfe9977a7b5b1af3c1fc049ac5275b8fdf3a18c299"
+      }
+    }
+  }
+}

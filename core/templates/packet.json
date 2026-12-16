@@ -1,0 +1,20 @@
+{
+  "task_id": null,
+  "owner": null,
+  "objective": null,
+  "rigor": null,
+  "base_sha": null,
+  "worktree": null,
+  "scope": [],
+  "requirements_refs": [],
+  "approved_decisions": [],
+  "unknowns": [],
+  "route": [],
+  "stages": {},
+  "context": {
+    "graph_status": "unknown",
+    "evidence_refs": []
+  },
+  "verification": [],
+  "next_action": null
+}

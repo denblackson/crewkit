@@ -1,0 +1,254 @@
+"""Local shared issue registry. Run with Python 3 from any worktree."""
+import argparse
+import re
+import contextlib
+import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args], text=True).strip()
+
+
+def shared_root():
+    common = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+    first = git("worktree", "list", "--porcelain", "-z").split("\0")[0]
+    primary = Path(first.removeprefix("worktree ")).resolve()
+    if primary == common:
+        raise ValueError("Bare repository needs an explicit coordinator")
+    actual = Path(git("-C", str(primary), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+    if common != actual:
+        raise ValueError("Unverified primary checkout")
+    return primary
+
+
+def pr_info(root, pr):
+    """Merged-state of the recorded PR. AEF_GH points at a stub script in tests."""
+    cmd = [sys.executable, os.environ["AEF_GH"]] if os.environ.get("AEF_GH") else ["gh"]
+    return json.loads(subprocess.check_output([*cmd, "pr", "view", str(pr), "--json", "state,headRefName,headRefOid"],
+                                              cwd=root, timeout=15, text=True))
+
+
+def plan_cleanup(root, record):
+    """Return (problems, actions) for removing a finished task. Nothing is changed here."""
+    problems, actions = [], []
+    pr = record["pr"]
+    info = pr_info(root, pr) if pr else {}
+    if info.get("state") != "MERGED" or info.get("headRefName") != record["branch"]:
+        return ["The recorded PR is not confirmed merged for this branch"], actions
+    if record["status"] != "COMPLETED":
+        problems.append("Status is not COMPLETED")
+    wt = Path(record["worktree"])
+    registered = {Path(x[9:]).resolve() for x in git("worktree", "list", "--porcelain", "-z").split("\0") if x.startswith("worktree ")}
+    if wt.exists():
+        if wt.resolve() not in registered:
+            problems.append("Worktree path is not a registered worktree")
+        else:
+            status = subprocess.check_output(["git", "-C", str(wt), "status", "--porcelain"], text=True).splitlines()
+            stubs = {"AGENTS.md", "CLAUDE.md"}
+            unique = [x for x in status if not (x.startswith("?? ") and x[3:] in stubs
+                      and (wt / x[3:]).read_text(encoding="utf-8", errors="replace").startswith("Read and follow"))]
+            if unique:
+                problems.append("Worktree has uncommitted or untracked work")
+            else:
+                actions += [["unlink", str(wt / x[3:])] for x in status]
+                actions.append(["git", "worktree", "remove", str(wt)])
+    tip = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/" + record["branch"]], cwd=root, capture_output=True, text=True).stdout.strip()
+    if tip:
+        if tip != info.get("headRefOid"):
+            problems.append("Local branch has commits that are not in the merged PR")
+        else:
+            actions.append(["git", "branch", "-d", record["branch"]])
+    return problems, actions
+
+
+@contextlib.contextmanager
+def locked(directory):
+    # Kernel-owned lock. Closing the handle or process releases it, including on crashes.
+    with (directory / "registry.lock").open("a+b") as f:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                f.seek(0)
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise ValueError("Registry busy or unavailable")
+                time.sleep(0.05)
+        yield
+
+
+def scope(root, raw):
+    raw = raw.replace("\\", "/").rstrip("/")
+    if not raw or any(c in raw for c in '*?[]:<>|"') or any(
+        p in ("", ".", "..") or p.endswith((" ", ".")) for p in raw.split("/")
+    ):
+        raise ValueError(f"Expected a literal repository-relative scope: {raw!r}")
+    path = (root / raw).resolve().relative_to(root).as_posix()
+    if path == "." or path.split("/")[0].casefold() in (".git", ".ai"):
+        raise ValueError("Registry and Git metadata are outside issue scope")
+    return path
+
+
+def overlap(a, b):
+    a, b = a.casefold() + "/", b.casefold() + "/"
+    return a.startswith(b) or b.startswith(a)
+
+
+def save(path, records):
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        json.dump(records, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="cmd", required=True)
+    commands.add_parser("list")
+    for action in ("reserve", "update", "release", "worktree", "cleanup"):
+        p = commands.add_parser(action)
+        p.add_argument("agent")
+        if action == "reserve":
+            p.add_argument("spec", help="JSON file containing an array of issue/worktree/scopes objects")
+        else:
+            p.add_argument("issue", type=int)
+        if action == "update":
+            p.add_argument("--add-scope", action="append", default=[])
+            p.add_argument("--status", choices=("CLAIMED", "IN_PROGRESS", "BLOCKED", "COMPLETED"))
+            p.add_argument("--pr")
+        if action == "release":
+            p.add_argument("--human-authorized", action="store_true")
+        if action == "cleanup":
+            p.add_argument("--apply", action="store_true", help="Without it only the plan is printed")
+            p.add_argument("--force-branch", action="store_true", help="Authorized force delete, only after the plan verified the tip equals the merged PR head")
+    args = parser.parse_args()
+    if args.cmd != "list" and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
+        raise ValueError("Use a lowercase session slug")
+    root = shared_root()
+    if (root / ".ai/claims").resolve() != root / ".ai/claims":
+        raise ValueError("Unsafe registry path")
+    directory = root / ".ai/claims"
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "active.json"
+    with locked(directory):
+        records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if args.cmd == "list":
+            print(json.dumps(records, indent=2, ensure_ascii=False))
+            return
+        if args.cmd == "reserve":
+            batch = json.loads(Path(args.spec).read_text(encoding="utf-8-sig"))
+            if not isinstance(batch, list) or not batch:
+                raise ValueError("Expected at least one reservation")
+            for entry in batch:
+                n = entry["issue"]
+                wt = Path(entry["worktree"])
+                if type(n) is not int or n < 1 or str(n) in records:
+                    raise ValueError(f"Invalid or reserved issue: {n}")
+                if not wt.is_absolute() or wt.exists():
+                    raise ValueError("Choose a new absolute worktree path")
+                wt = wt.resolve()
+                for other in [root, *(Path(s[9:]).resolve() for s in git("worktree", "list", "--porcelain", "-z").split("\0") if s.startswith("worktree ")), *(Path(r["worktree"]) for r in records.values())]:
+                    if wt.is_relative_to(other) or other.is_relative_to(wt):
+                        raise ValueError(f"Worktree path overlaps {other}")
+                scopes = entry["scopes"]
+                if not isinstance(scopes, list) or not scopes:
+                    raise ValueError("Provide at least one file or directory scope")
+                records[str(n)] = dict(issue=n, agent=args.agent, status="CLAIMED",
+                    reserved_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    branch=f"{args.agent.split('-')[0]}/{args.agent}/issue-{n}", worktree=str(wt),
+                    scopes=[scope(root, s) for s in scopes], pr=None)
+        else:
+            record = records.get(str(args.issue))
+            if not record or record["agent"] != args.agent:
+                raise ValueError("No matching reservation for this owner")
+            if args.cmd == "worktree":
+                profile = root / ".ai/project.json"
+                base = json.loads(profile.read_bytes())["base"] if profile.exists() else None
+                if not base or base.startswith("-"):
+                    raise ValueError("Configure a verified base")
+                sha = git("rev-parse", "--verify", base + "^{commit}")
+                git("worktree", "add", "--no-track", "-b", record["branch"], record["worktree"], sha)
+                if (root / ".ai/scripts/bootstrap.py").is_file():
+                    subprocess.run([sys.executable, root / ".ai/scripts/bootstrap.py", record["worktree"]], check=True)
+                    return
+                # Local entry points, never overwrite a checked-out instruction file.
+                for name in ("AGENTS.md", "CLAUDE.md"):
+                    destination = Path(record["worktree"]) / name
+                    with destination.open("x", encoding="utf-8") as f:
+                        f.write(f"Read and follow {root / name} and {root / '.ai/WORKFLOW.md'} before issue work.\n")
+                return
+            if args.cmd == "release":
+                if not args.human_authorized:
+                    pr = record["pr"]
+                    info = pr_info(root, pr) if pr else {}
+                    if info.get("state") != "MERGED" or info.get("headRefName") != record["branch"]:
+                        raise ValueError("Merge the recorded PR or obtain explicit human release")
+                del records[str(args.issue)]
+            elif args.cmd == "cleanup":
+                problems, actions = plan_cleanup(root, record)
+                print(json.dumps(dict(issue=args.issue, problems=problems, actions=actions, release_claim=not problems), indent=2))
+                if problems:
+                    raise ValueError("Cleanup refused: " + "; ".join(problems))
+                if not args.apply:
+                    return
+                kept = None
+                for cmd in actions:
+                    if cmd[0] == "unlink":
+                        Path(cmd[1]).unlink()
+                        continue
+                    if cmd[:3] == ["git", "branch", "-d"]:
+                        if subprocess.run(cmd, cwd=root).returncode:
+                            if not args.force_branch:
+                                kept = record["branch"]
+                                continue
+                            # Squash merge: the tip equals the merged PR head (checked in the plan) and the user authorized it.
+                            cmd = ["git", "branch", "-D", record["branch"]]
+                        else:
+                            continue
+                    subprocess.run(cmd, cwd=root, check=True)
+                if kept:
+                    raise ValueError(f"Branch {kept} was not deleted by Git (not an ancestor, for example after a squash merge). "
+                                     "The claim is kept. After the user authorizes it, rerun with --apply --force-branch.")
+                del records[str(args.issue)]
+            else:
+                record["scopes"] = sorted(set(record["scopes"] + [scope(root, s) for s in args.add_scope]))
+                if args.status:
+                    record["status"] = args.status
+                if args.pr:
+                    if not args.pr.isdecimal() or int(args.pr) < 1:
+                        raise ValueError("Use the numeric PR reference in this repository")
+                    record["pr"] = int(args.pr)
+        rows = list(records.values())
+        for i, a in enumerate(rows):
+            for b in rows[i + 1:]:
+                for x in a["scopes"]:
+                    for y in b["scopes"]:
+                        if overlap(x, y):
+                            raise ValueError(f"Scope conflict #{a['issue']} {x} / #{b['issue']} {y}")
+        save(path, records)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

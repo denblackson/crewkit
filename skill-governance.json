@@ -1,0 +1,209 @@
+{
+ "_doc": "Classification of every library skill. Verdicts: required, on-demand, redundant, conflicting, unnecessary, unavailable. Only 'required' entries may be mirrored into checkouts. Evidence is from reading each SKILL.md.",
+ "policy": {
+  "orchestrator": "aef-workflow",
+  "subordinate": "all other skills",
+  "mirror_only": [
+   "required"
+  ]
+ },
+ "skills": {
+  "grilling": [
+   "required",
+   "The single requirements-discovery tool named by aef-design ('one discovery tool'). Same grouped-question-with-recommendation shape as Decision Inbox. Sub-agent fact lookups go through First Mate explorer only."
+  ],
+  "tdd": [
+   "required",
+   "Test-first tool used by aef-execute."
+  ],
+  "domain-modeling": [
+   "required",
+   "Glossary and ADR discipline."
+  ],
+  "codebase-design": [
+   "required",
+   "Deep-module vocabulary for architect role."
+  ],
+  "prototype": [
+   "required",
+   "Throwaway design probes."
+  ],
+  "code-review": [
+   "on-demand",
+   "Two-axis review via parallel sub-agents. Only on explicit request with authorized delegation (routing.md). Needs docs/agents/issue-tracker.md which this repo lacks. reviewer role is the default independent check."
+  ],
+  "research": [
+   "on-demand",
+   "Background-agent research into a Markdown file. Explicit request only."
+  ],
+  "improve-codebase-architecture": [
+   "on-demand",
+   "Periodic architecture audit with sub-agent walk. Explicit request only."
+  ],
+  "resolving-merge-conflicts": [
+   "on-demand",
+   "Narrow procedure; no conflict with AEF."
+  ],
+  "pr": [
+   "on-demand",
+   "PR body only. Must not add attribution lines the user forbids."
+  ],
+  "wizard": [
+   "on-demand",
+   "Interactive bash for human-only steps."
+  ],
+  "writing-for-agents": [
+   "on-demand",
+   "Use only when editing AGENTS.md or skills."
+  ],
+  "to-spec": [
+   "conflicting",
+   "Publishes straight to the tracker with ready-for-agent label and depends on setup-matt-pocock-skills. Violates 'no publication without explicit request'. aef-design returns a spec or ADR in docs instead."
+  ],
+  "to-tickets": [
+   "conflicting",
+   "Publishes one issue per ticket with ready-for-agent label via tracker setup. Same boundary problem. Needs an AEF-native adapter (decision pending)."
+  ],
+  "wayfinder": [
+   "conflicting",
+   "Second orchestrator: map issue, decision tickets, research subagents on throwaway branches."
+  ],
+  "implement-spec": [
+   "conflicting",
+   "Second orchestrator: implementer, merger subagents and worktrees per ticket. Competes with aef-execute and coord.py ownership."
+  ],
+  "implement": [
+   "conflicting",
+   "Wrapper that chains tdd then code-review. Competes with aef-execute."
+  ],
+  "triage": [
+   "conflicting",
+   "Label state machine on the tracker; posts comments. Conflicts with GitHub-as-backlog policy and publication gate."
+  ],
+  "ask-matt": [
+   "conflicting",
+   "Router over the Matt skills. A competing orchestrator; routing.md forbids auto use."
+  ],
+  "setup-matt-pocock-skills": [
+   "conflicting",
+   "Setup that writes tracker config and labels. routing.md forbids vendor setup."
+  ],
+  "diagnosing-bugs": [
+   "redundant",
+   "Overlaps debug-bug. routing.md allows one debugging path."
+  ],
+  "grill-me": [
+   "redundant",
+   "Wrapper that calls grilling."
+  ],
+  "grill-with-docs": [
+   "redundant",
+   "Wrapper that calls grilling and domain-modeling; both already available."
+  ],
+  "retro": [
+   "redundant",
+   "Covered by aef-improve."
+  ],
+  "handoff": [
+   "redundant",
+   "Covered by task packet .ai/tasks and session handoff features."
+  ],
+  "to-questionnaire": [
+   "unnecessary",
+   "Async questionnaire for third parties; solo project."
+  ],
+  "loop-me": [
+   "unnecessary",
+   "Workflow-spec interview for a different workspace type."
+  ],
+  "wait-what": [
+   "unnecessary",
+   "Re-pitch prompt; no workflow value."
+  ],
+  "teach": [
+   "unnecessary",
+   "Teaching mode, not engineering."
+  ],
+  "writing-beats": [
+   "unnecessary",
+   "Prose writing series."
+  ],
+  "writing-fragments": [
+   "unnecessary",
+   "Prose writing series."
+  ],
+  "writing-shape": [
+   "unnecessary",
+   "Prose writing series."
+  ],
+  "scaffold-exercises": [
+   "unnecessary",
+   "Course exercise scaffolding."
+  ],
+  "migrate-to-shoehorn": [
+   "unnecessary",
+   "Client has no @total-typescript/shoehorn."
+  ],
+  "setup-pre-commit": [
+   "unnecessary",
+   "Husky pre-commit; CI is the gate and the user did not request hooks. Would write config and hooks."
+  ],
+  "setup-ts-deep-modules": [
+   "unnecessary",
+   "dependency-cruiser wiring; would add tooling to the client."
+  ],
+  "claude-handoff": [
+   "unavailable",
+   "Claude-only (claude --bg); no Codex equivalent and spawns agents."
+  ],
+  "git-guardrails-claude-code": [
+   "unavailable",
+   "Writes Claude Code hooks; Codex has none. Hook and permission changes need explicit approval."
+  ]
+ },
+ "external_tools": {
+  "graphify": [
+   "required",
+   "Optional tool: pinned graphifyy==0.9.130 (requirements.graphify.lock) on PATH, aef.graphify or the framework .venv; offline AST only."
+  ],
+  "playwright-cli": [
+   "required",
+   "Installed in framework tools/, pinned 0.1.26; used for UI evidence."
+  ],
+  "impeccable": [
+   "on-demand",
+   "Vendored markdown reference, pinned revision, web profile."
+  ],
+  "web-design-guidelines": [
+   "on-demand",
+   "Vendored markdown reference, pinned revision, web profile."
+  ],
+  "emil-animate": [
+   "on-demand",
+   "Vendored markdown reference, pinned revision, web profile."
+  ],
+  "taste-skill": [
+   "unnecessary",
+   "Not installed. Overlaps impeccable; ADR 0046 fixes the visual design."
+  ],
+  "awesome-design-md": [
+   "unnecessary",
+   "Not installed. External DESIGN.md catalog; ADR 0046 is the design reference."
+  ],
+  "image-to-code": [
+   "unnecessary",
+   "Not installed. No approved mockups exist; revisit when one does (Leonxlnx/imagegen-skills, skills/image-to-code)."
+  ],
+  "ecc": [
+   "unnecessary",
+   "Reference only. Capabilities duplicate aef roles."
+  ],
+  "rider-mcp": [
+   "unavailable",
+   "Configured in the Claude host but refuses connections (ECONNREFUSED). Optional; AEF uses dotnet CLI."
+  ]
+ },
+ "conflicting_plugins": {
+  "ponytail@ponytail": "Always-on 'smallest change' instruction layer injected at session and subagent start. Overlaps AEF routing and the project engineering rules; use .ai/engineering.md instead."
+ }
+}

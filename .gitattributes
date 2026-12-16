@@ -1,0 +1,2 @@
+# Hash-locked content: never convert line endings, so vendor and project hashes match on every platform.
+* -text
