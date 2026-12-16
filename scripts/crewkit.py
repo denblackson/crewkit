@@ -1,0 +1,282 @@
+"""Local, hash-guarded framework deployment."""
+from pathlib import Path
+import argparse,datetime,hashlib,json,os,re,shutil,subprocess,sys,tempfile,time,tomllib
+from string import Template
+F=Path(__file__).resolve().parents[1]
+T=F/'core/templates'
+LOCK='.ai/crewkit.lock.json'
+LEGACY_LOCK='.ai/framework.lock.json'  # temporary: read once to migrate installs made before the CrewKit rename, then removed by sync
+LOCAL={'/.ai/claims/':'.ai/claims/active.json','/.ai/tasks/':'.ai/tasks/example.json','/.ai/cache/':'.ai/cache/ast/graph.json','/.ai/artifacts/':'.ai/artifacts/report.txt','/.claude/settings.local.json':'.claude/settings.local.json','/.claude/worktrees/':'.claude/worktrees/example/file'}
+def unignored(p,probes):
+    r=subprocess.run(['git','-C',p,'check-ignore','--no-index','--stdin'],input=('\n'.join(probes)+'\n').encode(),capture_output=True).stdout.decode().splitlines()
+    return [x for x in probes if x not in r]
+def sha(b):return hashlib.sha256(b).hexdigest() if b is not None else None
+def encode(o):return (json.dumps(o,indent=2,ensure_ascii=False,sort_keys=True)+'\n').encode()
+def read(p):return p.read_text(encoding='utf8')
+def check(ok,msg):
+    if not ok:raise ValueError(msg)
+def safe(p):
+    check(p.resolve()==p and not p.is_symlink() and (not p.exists() or p.is_file()),f'unsafe {p}')
+    return p.read_bytes() if p.exists() else None
+def scan(b):
+    check(not re.search(rb'-----BEGIN [\w ]*PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{30}|AKIA[A-Z0-9]{16}|(?:sk-proj-|github_pat_)[\w-]{25}|(?i:password|api_key|secret)\s*[:=]\s*["\x27][^\s"\x27]{12,}',b),'possible secret, review manually')
+PROVIDERS=('codex','claude')
+def load_profile(name,p,files=()):
+    """The project owns its profile: .ai/project.json, else defaults (bootstrap writes that file as a starter)."""
+    own=p/'.ai/project.json'
+    if own.exists():
+        d=json.loads(read(own));check(isinstance(d,dict),'.ai/project.json must be an object')
+        return d,'project'
+    return default_profile(name),'default'
+def source_dir(name,p):
+    """A project's own skills, roles and engineering.md live in its .ai/project directory."""
+    return p/'.ai/project'
+def providers_of(profile,files=()):
+    """Configured providers: the profile list (both when absent) plus any already present in the lock, so none is silently dropped."""
+    want=set(profile.get('providers') or PROVIDERS)
+    check(want<=set(PROVIDERS),'unknown provider in profile')
+    for k in files:
+        if k.startswith(('.codex/','.agents/')):want.add('codex')
+        if k=='CLAUDE.md' or k.startswith('.claude/'):want.add('claude')
+    return sorted(want)
+def with_runtime(profile,source,files=()):
+    check(profile.get('execution','single') in ('single','multi'),'execution must be single or multi')
+    return dict(profile,_providers=providers_of(profile,files),_owned=source=='project')
+def render(c,profile):
+    out={}
+    prov=profile.get('_providers') or providers_of(profile)
+    def add(k,b):
+        check(k not in out,'collision '+k)
+        b=b.encode() if isinstance(b,str) else b
+        out[k]=b.replace(b'\r\n',b'\n') if k.rsplit('.',1)[-1] in ('md','yaml','toml','json','py') else b
+    def tree(d,base,md=False):
+        for p in d.rglob('*'):
+            if p.is_file() and (not md or p.suffix=='.md'):
+                b=safe(p).replace(b'../../../.claude/CLAUDE.md',b'../../../.ai/engineering.md')
+                add(base+'/'+p.relative_to(d).as_posix(),b)
+    frag=read(T/('AGENTS.multi.md' if profile.get('execution')=='multi' else 'AGENTS.single.md')).strip()
+    add('AGENTS.md',read(T/'AGENTS.md').replace('@@EXECUTION@@',frag)+'\n'+read(F/'core/roles/first-mate.md')+'\nUse applicable .ai/profiles files. The framework checkout is machine-local: set CREWKIT_HOME, or git config crewkit.home, to its path.\n')
+    if 'claude' in prov:
+        add('CLAUDE.md',read(F/'adapters/claude/CLAUDE.md'))
+        add('.claude/CLAUDE.md','Follow root AGENTS.md and .ai/engineering.md.\n')
+        add('.claude/rules/global-rules.md','Apply .ai/engineering.md and .ai/policies/delivery.md.\n')
+        if profile.get('protected_paths'):add('.claude/settings.json',encode({'permissions':{'ask':['Edit('+('' if x.startswith('**') else '/')+x+')' for x in profile['protected_paths']]}}))
+    add('.ai/engineering.md',read(c/'engineering.md') if (c/'engineering.md').exists() else 'Use repository conventions. Confirm unconfigured commands and base before implementation.\n')
+    for n in ['WORKFLOW.md','packet.json']:add('.ai/'+n,read(T/n))
+    for n in ['coord.py','test_coord.py']:add('.ai/scripts/'+n,read(T/n))
+    add('.ai/scripts/bootstrap.py',f"""import os,subprocess,sys
+home=os.environ.get('CREWKIT_HOME') or subprocess.run(['git','config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
+if not home:sys.exit('Set CREWKIT_HOME or run: git config crewkit.home <framework checkout>')
+for action in ['bootstrap','doctor']:
+    subprocess.run([sys.executable,os.path.join(home,'scripts','crewkit.py'),action,sys.argv[1],'--project',{profile.get('name') or c.name!r}],check=True)
+""")
+    tree(F/'core/policies','.ai/policies')
+    for n in profile['profiles']:
+        check(n in json.loads(read(F/'manifest.json'))['profiles'],'unknown profile')
+        add('.ai/profiles/'+n+'.md',read(F/'profiles'/f'{n}.md'))
+    registry=json.loads(read(F/'skills.lock.json'))
+    if 'web' in profile['profiles']:
+        for n,r in registry['web'].items():
+            d=F/'core/vendor/web'/n
+            verify(d,r)
+            tree(d,'.ai/web/'+n,True)
+    dirs=list((F/'core/skills').iterdir())
+    for n in profile['skills']:
+        check(re.fullmatch('[a-z0-9-]+',n),n)
+        d=c/'skills'/n
+        if not d.exists():d=F/'core/vendor/local'/n
+        if d.parent.name!='skills' or d.parent.parent!=c:verify(d,registry['local'][n])
+        dirs.append(d)
+    for d in dirs:
+        check(('name: '+d.name) in read(d/'SKILL.md').split('---',2)[1],d.name)
+        for dest in [{'codex':'.agents/skills/','claude':'.claude/skills/'}[x] for x in prov]:tree(d,dest+d.name)
+    for p in (F/'core/roles').glob('*.md'):
+        n=p.stem
+        if n=='first-mate':continue
+        ro=n not in ('frontend','backend')
+        extra=c/'roles'/p.name
+        body='Follow AGENTS.md within assignment. No delegation, staging or publication. '+('Read only. ' if ro else '')+read(p)+(read(extra) if extra.exists() else '')
+        for provider,suffix in [(x,{'codex':'toml','claude':'md'}[x]) for x in prov]:
+            codex=provider=='codex'
+            restriction=('sandbox_mode = "read-only"' if codex else 'tools: Read, Grep, Glob') if ro else (' ' if codex else 'tools: Read, Grep, Glob, Edit, Write, Bash')
+            text=Template(read(F/'adapters'/provider/('role.'+suffix))).substitute(name=json.dumps(n),description=json.dumps(read(p).strip()),body=json.dumps(body,ensure_ascii=False) if codex else body,restriction=restriction)
+            if codex:check(tomllib.loads(text)['developer_instructions']==body,n)
+            add(f'.{provider}/agents/{n}.{suffix}',text)
+    for b in out.values():scan(b)
+    add(LOCK,encode(dict(version=read(F/'VERSION').strip(),framework=revision(),project=profile.get('name') or c.name,files={k:sha(b) for k,b in out.items()})))
+    return out
+def default_profile(name):
+    return dict(name=name,profiles=['base'],base=None,commands={},skills=[],source_roots=[],sensitive=[],publish='explicit permission')
+def find_graphify():
+    """Optional tool: CREWKIT_GRAPHIFY, then git config crewkit.graphify, then PATH, then the framework venv."""
+    cfg=os.environ.get('CREWKIT_GRAPHIFY') or subprocess.run(['git','config','--get','crewkit.graphify'],capture_output=True,text=True).stdout.strip()
+    for c in [cfg,shutil.which('graphify'),str(F/'.venv/Scripts/graphify.exe'),str(F/'.venv/bin/graphify')]:
+        if c and Path(c).is_file():
+            try:
+                if os.environ.get('CREWKIT_GRAPHIFY_UNCHECKED') or subprocess.run([c,'--version'],capture_output=True,timeout=30).returncode==0:return Path(c)
+            except (OSError,subprocess.SubprocessError):pass
+    return None
+def vault_of(p):
+    """External backup folder and receipt path for a checkout (read-only)."""
+    gd=Path(subprocess.check_output(['git','-C',p,'rev-parse','--absolute-git-dir']).decode().strip())
+    key=sha((str(p)+str(gd)+str(gd.stat().st_ctime_ns if os.name=='nt' else gd.stat().st_ino)).encode())[:20]
+    base=Path(os.environ.get('CREWKIT_BACKUPS') or F/'backups')
+    return base/key,base/key/'current.json'
+def prune(vault,keep=3,stale_days=30):
+    """Bounded retention after a successful sync: newest valid backups, anything marked with a file
+    named keep, never the last valid one. Also drops other backup keys whose checkout is gone or that
+    are old and unmarked (scratch clones, test fixtures)."""
+    snaps=sorted((d for d in vault.iterdir() if d.is_dir() and re.fullmatch(r'\d{8}-\d{12}',d.name)),key=lambda d:d.name)
+    valid=[d for d in snaps if (d/'diff.json').exists()]
+    keepers=set(valid[-keep:])|{d for d in snaps if (d/'keep').exists()}
+    for d in snaps:
+        if d not in keepers and (d in valid or (valid and d.name<valid[-1].name)):shutil.rmtree(d)
+    now=time.time()
+    for d in vault.parent.iterdir():
+        if d==vault or not d.is_dir() or now-d.stat().st_mtime<86400 or any(d.glob('*/keep')) or (d/'keep').exists():continue
+        root=d/'root.txt'
+        gone=not Path(root.read_text(encoding='utf8')).exists() if root.exists() else now-d.stat().st_mtime>stale_days*86400
+        if gone:shutil.rmtree(d)
+def revision():
+    """Framework git revision recorded in each project lock; dirty means uncommitted framework edits."""
+    try:
+        sha_=subprocess.check_output(['git','-C',F,'rev-parse','HEAD'],stderr=subprocess.DEVNULL).decode().strip()
+        dirty=bool(subprocess.check_output(['git','-C',F,'status','--porcelain']).decode().strip())
+        return dict(revision=sha_,dirty=dirty)
+    except (subprocess.CalledProcessError,FileNotFoundError):
+        return dict(revision=None,dirty=True)
+def verify(d,r):
+    check({p.relative_to(d).as_posix():sha(safe(p)) for p in d.rglob('*') if p.is_file()}==r['hashes'],'vendor drift '+str(d))
+def write(path,b):
+    if b is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as t:t.write(b)
+    os.replace(t.name,path)
+def run(a):
+    p=Path(a.root).resolve()
+    def git(*args):return subprocess.check_output(['git','-C',p,*args]).decode().strip()
+    check(Path(git('rev-parse','--show-toplevel')).resolve()==p,'run on checkout root')
+    if a.action=='prepare':
+        common=Path(git('rev-parse','--path-format=absolute','--git-common-dir')).resolve()
+        target=common/'info/exclude'
+        current=safe(target) or b''
+        need=set(unignored(p,list(LOCAL.values())))
+        missing=[s for s,probe in LOCAL.items() if probe in need and s.encode() not in current.splitlines()]
+        print('local-only paths to ignore (shared AI config stays tracked)',missing)
+        if missing and not a.dry_run:
+            with target.open('ab') as stream:stream.write(('\n'+'\n'.join(missing)+'\n').encode())
+        return
+    vault,receipt=vault_of(p)
+    lock=safe(p/LOCK)
+    legacy=safe(p/LEGACY_LOCK) if lock is None else None
+    if legacy:lock=legacy
+    attach=bool(lock) and not receipt.exists()
+    if attach:
+        eol={}
+        for k,h in json.loads(lock)['files'].items():
+            if not (p/k).exists():continue
+            b=safe(p/k)
+            lf=b.replace(b'\r\n',b'\n')
+            check(h in (sha(b),sha(lf),sha(lf.replace(b'\n',b'\r\n'))),'tracked AI files differ from their lock, inspect before attaching '+k)
+            if sha(b)!=h:eol[k]=sha(b)
+        if a.action!='doctor' and not a.dry_run:
+            write(receipt,lock)
+            print('attached tracked configuration')
+    else:check(lock==safe(receipt),'lock differs from external receipt, inspect before sync')
+    old=json.loads(lock) if lock else {}
+    if attach:old['files']={k:eol.get(k,h) for k,h in old['files'].items() if (p/k).exists()}
+    name=a.project or old.get('project',p.name)
+    check(re.fullmatch('[A-Za-z0-9_-][A-Za-z0-9_.-]*',name),'invalid profile')
+    c=source_dir(name,p)
+    if a.action=='bootstrap' and not a.dry_run and not (p/'.ai/project.json').exists():write(p/'.ai/project.json',encode(default_profile(name)))
+    profile,source=load_profile(name,p,old.get('files',{}))
+    profile=with_runtime(profile,source,old.get('files',{}))
+    expected=old.get('files',{}).copy()
+    if a.action=='adopt':
+        check(not lock and name==p.name and (c/'inventory.json').exists(),'adoption requires original inventory')
+        expected=json.loads(read(c/'inventory.json'))
+    if a.action=='rollback':
+        check(re.fullmatch('[0-9-]+',a.backup or ''),'supply backup id')
+        folder=vault/a.backup
+        diff=json.loads(read(folder/'diff.json'))
+        if '.ai/scripts/coord.py' in diff:
+            root=Path(git('worktree','list','--porcelain','-z').split('\0')[0][9:])
+            claims=root/'.ai/claims/active.json'
+            if claims.exists():
+                check(all(r['agent'] in ('codex','claude') for r in json.loads(read(claims)).values()),'cannot downgrade while session claims exist')
+        desired={k:safe(folder/'before'/k) for k in diff}
+        check(all(sha(b)==diff[k]['before'] for k,b in desired.items()),'damaged backup')
+        expected={k:v['after'] for k,v in diff.items()}
+    else:
+        expected.pop('.ai/project.json',None)
+        desired=render(c,profile)
+        if legacy:expected[LEGACY_LOCK]=sha(legacy)
+        elif lock:expected[LOCK]=sha(lock)
+        for k in expected:desired.setdefault(k,None)
+        for base in ['.agents/skills','.claude/skills','.codex/agents','.claude/agents']:
+            for f in (p/base).rglob('*'):
+                if f.is_file() and f.relative_to(p).as_posix() not in desired:
+                    raise ValueError('unmanaged discovery file, merge first '+str(f))
+    bad=unignored(p,list(LOCAL.values()))
+    check(not bad,'configure local git info/exclude (run prepare) so machine-local AI paths stay untracked '+str(bad[:3]))
+    changes={}
+    for k,b in desired.items():
+        check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
+        check('..' not in Path(k).parts and ':' not in k and '\\' not in k,k)
+        before=safe(p/k)
+        check(sha(before)==expected.get(k),'local change, merge first '+k)
+        if before!=b:
+            if before:scan(before)
+            changes[k]=dict(before=sha(before),after=sha(b))
+    print(len(changes),'changes')
+    if not changes:return
+    if a.dry_run:
+        print(encode(changes).decode())
+        return
+    check(not git('ls-files','--','.ai/claims','.ai/tasks','.ai/cache','.ai/artifacts','.claude/settings.local.json','.claude/worktrees'),'machine-local AI files are tracked, untrack them first')
+    backup=vault/datetime.datetime.now().strftime('%Y%m%d-%H%M%S%f')
+    backup.mkdir(parents=True)
+    write(vault/'root.txt',str(p).encode())
+    print('backup',backup)
+    for k,v in changes.items():
+        b=safe(p/k)
+        check(sha(b)==v['before'],'concurrent edit '+k)
+        if b is not None:write(backup/'before'/k,b)
+    write(backup/'diff.json',encode(changes))
+    done=[]
+    try:
+        for k,v in changes.items():
+            check(sha(safe(p/k))==v['before'],'concurrent edit '+k)
+            write(p/k,desired[k])
+            done.append(k)
+        write(receipt,safe(p/LOCK))
+    except BaseException:
+        for k in reversed(done):
+            if sha(safe(p/k))==changes[k]['after']:write(p/k,safe(backup/'before'/k))
+        raise
+    prune(vault)
+if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor'])
+    parser.add_argument('root')
+    parser.add_argument('--project')
+    parser.add_argument('--backup')
+    parser.add_argument('--dry-run',action='store_true')
+    parser.add_argument('--deep',action='store_true')
+    parser.add_argument('--json',action='store_true')
+    args=parser.parse_args()
+    if args.action=='doctor':
+        import infra
+        sys.exit(infra.main(Path(args.root).resolve(),args.project,args.deep,args.json))
+    from contextlib import ExitStack
+    sys.path.insert(0,str(T))
+    from coord import locked
+    with ExitStack() as stack:
+        if args.action=='rollback':
+            root=Path(subprocess.check_output(['git','-C',args.root,'worktree','list','--porcelain','-z'],text=True).split('\0')[0][9:])
+            if (root/'.ai/claims').is_dir():stack.enter_context(locked(root/'.ai/claims'))
+        stack.enter_context(locked(F))
+        run(args)
+

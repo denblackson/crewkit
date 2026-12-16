@@ -1,9 +1,9 @@
 from pathlib import Path
 import tempfile,subprocess,sys,json,unittest,os,tomllib
 import atexit,os,shutil,tempfile
-_B=tempfile.mkdtemp(prefix='aef-backups-');os.environ['AEF_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True)
+_B=tempfile.mkdtemp(prefix='crewkit-backups-');os.environ['CREWKIT_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True)
 F=Path(__file__).resolve().parents[1]
-A=F/'scripts/aef.py'
+A=F/'scripts/crewkit.py'
 class Suite(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -30,7 +30,7 @@ class Suite(unittest.TestCase):
         self.assertFalse(json.loads((self.p/'.ai/project.json').read_bytes())['base'])
         for p in (self.p/'.codex/agents').glob('*.toml'):
             self.assertEqual(tomllib.loads(p.read_text(encoding='utf8'))['developer_instructions'].strip(),(self.p/'.claude/agents'/f'{p.stem}.md').read_text(encoding='utf8').split('---',2)[2].strip())
-        path=self.p/'.agents/skills/aef-design/SKILL.md'
+        path=self.p/'.agents/skills/crewkit-design/SKILL.md'
         data=path.read_bytes()
         path.write_text('custom')
         self.cli('sync',fail='merge first')
@@ -48,7 +48,7 @@ class Suite(unittest.TestCase):
         subprocess.run(['git','add','AGENTS.md','CLAUDE.md','.ai','.agents','.claude','.codex'],cwd=self.p,check=True)
         self.cli('doctor')
         self.assertIn('0 changes',self.cli('sync'))
-        fw=json.loads((self.p/'.ai/framework.lock.json').read_text())['framework']
+        fw=json.loads((self.p/'.ai/crewkit.lock.json').read_text())['framework']
         self.assertEqual(fw['revision'],subprocess.check_output(['git','-C',F,'rev-parse','HEAD']).decode().strip())
         (self.p/'.gitattributes').write_text('* text=auto\n'+(F/'core/templates/gitattributes.snippet').read_text())
         subprocess.run(['git','add','.gitattributes'],cwd=self.p,check=True)
@@ -61,13 +61,13 @@ class Suite(unittest.TestCase):
         subprocess.run([sys.executable,A,'prepare',clone],check=True)
         r=subprocess.run([sys.executable,A,'doctor',clone],text=True,capture_output=True)
         self.assertEqual(r.returncode,0,r.stderr)
-        eolfile=clone/'.agents/skills/aef-design/SKILL.md'
+        eolfile=clone/'.agents/skills/crewkit-design/SKILL.md'
         eolfile.write_bytes(eolfile.read_bytes().replace(b'\n',b'\r\n'))
         r=subprocess.run([sys.executable,A,'sync',clone],text=True,capture_output=True)
         self.assertIn('attached',r.stdout)
         self.assertIn('1 changes',r.stdout)
         self.assertNotIn(b'\r',eolfile.read_bytes())
-        (clone/'.agents/skills/aef-design/SKILL.md').write_text('tampered')
+        (clone/'.agents/skills/crewkit-design/SKILL.md').write_text('tampered')
         r=subprocess.run([sys.executable,A,'sync',clone],text=True,capture_output=True)
         self.assertNotEqual(r.returncode,0)
         self.assertNotIn(str(F),(self.p/'AGENTS.md').read_text(encoding='utf8'))
@@ -97,8 +97,8 @@ class Suite(unittest.TestCase):
         self.assertFalse(vendor_ok(alt),'text=auto would change vendor bytes on Windows; -text is load-bearing')
     def test_secret(self):
         sys.path.insert(0,str(F/'scripts'))
-        import aef
-        with self.assertRaises(ValueError):aef.scan(b'password="synthetic_example_1234"')
+        import crewkit
+        with self.assertRaises(ValueError):crewkit.scan(b'password="synthetic_example_1234"')
     def test_link(self):
         self.cli('prepare')
         d=self.p/'.ai/cache/ast'
@@ -112,8 +112,8 @@ class Suite(unittest.TestCase):
         self.assertIn(b'unsafe cache link',r.stderr)
         self.assertEqual(outside.read_text(),'unchanged')
     def test_dirty(self):
-        sys.path.insert(0,str(F/'scripts'));import aef
-        if not aef.find_graphify():self.skipTest('graphify is optional and not installed')
+        sys.path.insert(0,str(F/'scripts'));import crewkit
+        if not crewkit.find_graphify():self.skipTest('graphify is optional and not installed')
         self.cli('prepare')
         subprocess.run(['git','-c','user.name=Test','-c','user.email=test@example.invalid','commit','-q','--allow-empty','-m','test'],cwd=self.p,check=True)
         code=self.p/'example.py'
@@ -141,7 +141,7 @@ class Profiles(unittest.TestCase):
     def test_single_claude_only_and_project_owned_profile(self):
         self.start();raw=(self.p/'.ai/project.json').read_text()
         self.assertEqual(raw,json.dumps(self.profile,indent=2))          # never rewritten
-        self.assertTrue(self.have('CLAUDE.md') and self.have('.claude/skills/aef-workflow/SKILL.md') and self.have('.claude/agents/reviewer.md'))
+        self.assertTrue(self.have('CLAUDE.md') and self.have('.claude/skills/crewkit-workflow/SKILL.md') and self.have('.claude/agents/reviewer.md'))
         self.assertFalse(self.have('.codex') or self.have('.agents'))
         agents=(self.p/'AGENTS.md').read_text()
         self.assertIn('Single AI execution',agents);self.assertNotIn('@@',agents);self.assertNotIn('list shared reservations',agents)
@@ -149,19 +149,19 @@ class Profiles(unittest.TestCase):
         d=self.cli('doctor');self.assertNotIn('FAIL',d.stdout.replace('FAIL 0',''))
     def test_codex_only(self):
         self.profile['providers']=['codex'];self.save();self.start()
-        self.assertTrue(self.have('.agents/skills/aef-workflow/SKILL.md') and self.have('.codex/agents/reviewer.toml'))
+        self.assertTrue(self.have('.agents/skills/crewkit-workflow/SKILL.md') and self.have('.codex/agents/reviewer.toml'))
         self.assertFalse(self.have('CLAUDE.md') or self.have('.claude'))
         self.cli('doctor')
     def test_switch_profile_and_add_provider_keep_everything(self):
         self.start()
         claims=self.p/'.ai/claims';claims.mkdir(parents=True);(claims/'active.json').write_text('{"7": {"issue": 7}}')
-        mine=self.p/'.claude/skills/aef-workflow/extra-user-note.txt'
+        mine=self.p/'.claude/skills/crewkit-workflow/extra-user-note.txt'
         self.profile['execution']='multi';self.save()
         self.cli('sync');agents=(self.p/'AGENTS.md').read_text()
         self.assertIn('list shared reservations',agents);self.assertEqual((claims/'active.json').read_text(),'{"7": {"issue": 7}}')
         self.profile['providers']=['codex'];self.save()           # asking for codex only must not drop claude
         self.cli('sync')
-        self.assertTrue(self.have('.agents/skills/aef-workflow/SKILL.md') and self.have('CLAUDE.md') and self.have('.claude/agents/reviewer.md'))
+        self.assertTrue(self.have('.agents/skills/crewkit-workflow/SKILL.md') and self.have('CLAUDE.md') and self.have('.claude/agents/reviewer.md'))
         self.profile['execution']='single';self.save();self.cli('sync')
         self.assertNotIn('list shared reservations',(self.p/'AGENTS.md').read_text())
         self.assertEqual((claims/'active.json').read_text(),'{"7": {"issue": 7}}')
@@ -179,7 +179,16 @@ class Profiles(unittest.TestCase):
         self.assertIn('Extra reviewer rule',(self.p/'.claude/agents/reviewer.md').read_text())
         self.assertIn('0 changes',self.cli('sync').stdout)
         r=self.cli('doctor');self.assertNotIn('[FAIL]',r.stdout)
-        lock=json.loads((self.p/'.ai/framework.lock.json').read_text());self.assertEqual(lock['project'],'proj')
+        lock=json.loads((self.p/'.ai/crewkit.lock.json').read_text());self.assertEqual(lock['project'],'proj')
+    def test_legacy_lock_is_migrated_once(self):
+        self.start()
+        lock=self.p/'.ai/crewkit.lock.json';legacy=self.p/'.ai/framework.lock.json'
+        legacy.write_bytes(lock.read_bytes());lock.unlink()
+        d=self.cli('doctor',ok=False);self.assertIn('legacy',d.stdout)
+        self.assertIn('2 changes',self.cli('sync').stdout)
+        self.assertTrue(lock.exists());self.assertFalse(legacy.exists())
+        self.assertIn('0 changes',self.cli('sync').stdout)
+        self.cli('doctor')
     def test_invalid_values_are_refused(self):
         self.profile['execution']='both';self.save();self.cli('prepare');r=self.cli('bootstrap',ok=False);self.assertNotEqual(r.returncode,0)
         self.profile['execution']='single';self.profile['providers']=['gemini'];self.save();r=self.cli('bootstrap',ok=False);self.assertNotEqual(r.returncode,0)
@@ -190,7 +199,7 @@ class Maintenance(unittest.TestCase):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);return Path(t.name)
     def test_backup_retention(self):
         sys.path.insert(0,str(F/'scripts'))
-        import aef,time
+        import crewkit,time
         base=self.tmp();v=base/'k1'
         def snap(name,valid=True,keep=False):
             d=v/name;d.mkdir(parents=True)
@@ -208,17 +217,17 @@ class Maintenance(unittest.TestCase):
         (base/'young').mkdir();(base/'young'/'root.txt').write_text(str(base/'nowhere'))
         old=time.time()-40*86400
         for k in ('gone','live','legacy','marked'):os.utime(base/k,(old,old))
-        aef.prune(v)
+        crewkit.prune(v)
         left=sorted(d.name for d in v.iterdir())
         self.assertEqual(left,['20261201-000000000000','20261201-000000000005','20261201-000000000006','20261201-000000000007','20261202-000000000009'])
         self.assertEqual(sorted(d.name for d in base.iterdir()),['k1','live','marked','young'])
     def test_failed_sync_never_prunes_the_last_valid_backup(self):
         sys.path.insert(0,str(F/'scripts'))
-        import aef
+        import crewkit
         v=self.tmp()/'k'
         for i in (1,2):(v/f'20261201-00000000000{i}').mkdir(parents=True)
         (v/'20261201-000000000001'/'diff.json').write_text('{}')
-        aef.prune(v)
+        crewkit.prune(v)
         self.assertTrue((v/'20261201-000000000001'/'diff.json').exists())
     def test_graphify_discovery_order(self):
         if shutil.which('graphify'):self.skipTest('graphify is on PATH here; the order test needs a clean PATH')
@@ -227,8 +236,8 @@ class Maintenance(unittest.TestCase):
         def tool(d,name):
             d.mkdir(parents=True,exist_ok=True);f=d/name;f.write_text('x');return f
         def found(**env):
-            e={k:v for k,v in os.environ.items() if k not in('AEF_GRAPHIFY',)};e.update(env,AEF_GRAPHIFY_UNCHECKED='1')
-            r=subprocess.run([sys.executable,'-c',"import sys;sys.path.insert(0,sys.argv[1]);import aef;print(aef.find_graphify())",str(scripts)],cwd=repo,env=e,text=True,capture_output=True)
+            e={k:v for k,v in os.environ.items() if k not in('CREWKIT_GRAPHIFY',)};e.update(env,CREWKIT_GRAPHIFY_UNCHECKED='1')
+            r=subprocess.run([sys.executable,'-c',"import sys;sys.path.insert(0,sys.argv[1]);import crewkit;print(crewkit.find_graphify())",str(scripts)],cwd=repo,env=e,text=True,capture_output=True)
             self.assertEqual(r.returncode,0,r.stderr);return r.stdout.strip()
         self.assertEqual(found(),'None')
         venv=tool(fw/'.venv'/'Scripts','graphify.exe');tool(fw/'.venv'/'bin','graphify')
@@ -237,21 +246,21 @@ class Maintenance(unittest.TestCase):
         if os.name!='nt':onpath.chmod(0o755)
         self.assertEqual(Path(found(PATH=str(onpath.parent)+os.pathsep+os.environ['PATH'])),onpath)
         cfg=tool(self.tmp(),'cfg-graphify')
-        subprocess.run(['git','config','aef.graphify',str(cfg)],cwd=repo,check=True)
+        subprocess.run(['git','config','crewkit.graphify',str(cfg)],cwd=repo,check=True)
         self.assertEqual(Path(found(PATH=str(onpath.parent)+os.pathsep+os.environ['PATH'])),cfg)
         env_tool=tool(self.tmp(),'env-graphify')
-        self.assertEqual(Path(found(AEF_GRAPHIFY=str(env_tool))),env_tool)
+        self.assertEqual(Path(found(CREWKIT_GRAPHIFY=str(env_tool))),env_tool)
     def test_broken_graphify_is_not_discovered(self):
         scripts=self.tmp()/'fw'/'scripts';shutil.copytree(F/'scripts',scripts,ignore=shutil.ignore_patterns('__pycache__'))
         bad=self.tmp()/'graphify.exe';bad.write_text('not an executable')
-        e={k:v for k,v in os.environ.items() if k!='AEF_GRAPHIFY_UNCHECKED'};e['AEF_GRAPHIFY']=str(bad)
-        r=subprocess.run([sys.executable,'-c',"import sys;sys.path.insert(0,sys.argv[1]);import aef;print(aef.find_graphify())",str(scripts)],cwd=self.tmp(),env=e,text=True,capture_output=True)
+        e={k:v for k,v in os.environ.items() if k!='CREWKIT_GRAPHIFY_UNCHECKED'};e['CREWKIT_GRAPHIFY']=str(bad)
+        r=subprocess.run([sys.executable,'-c',"import sys;sys.path.insert(0,sys.argv[1]);import crewkit;print(crewkit.find_graphify())",str(scripts)],cwd=self.tmp(),env=e,text=True,capture_output=True)
         self.assertEqual(r.stdout.strip(),'None')
     def test_graph_is_optional(self):
         scripts=self.tmp()/'scripts';shutil.copytree(F/'scripts',scripts,ignore=shutil.ignore_patterns('__pycache__'))
         repo=self.tmp();subprocess.run(['git','init','-q',repo],check=True)
         (repo/'.gitignore').write_text('.ai/cache/\n')
-        env=dict(os.environ,AEF_GRAPHIFY='')
+        env=dict(os.environ,CREWKIT_GRAPHIFY='')
         r=subprocess.run([sys.executable,scripts/'graph.py','status'],cwd=repo,env=env,text=True,capture_output=True)
         self.assertNotEqual(r.returncode,0)
         self.assertIn('graphify not installed',r.stderr)

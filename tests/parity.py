@@ -10,7 +10,7 @@ for path in a.glob('*/SKILL.md'):
     front=yaml.safe_load(path.read_text(encoding='utf8').split('---',2)[1])
     assert front['name']==path.parent.name and front['description']
     skills.add(front['name'])
-assert len([s for s in skills if s.startswith('aef-')])==8
+assert len([s for s in skills if s.startswith('crewkit-')])==8
 roles=set()
 for role in (p/'.codex/agents').glob('*.toml'):
     config=tomllib.loads(role.read_text(encoding='utf8'))

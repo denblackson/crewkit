@@ -2,7 +2,7 @@
 from pathlib import Path
 import tempfile,subprocess,sys,json
 F=Path(__file__).resolve().parents[1]
-a=F/'scripts/aef.py'
+a=F/'scripts/crewkit.py'
 with tempfile.TemporaryDirectory() as tmp:
     path=Path(tmp)
     root=path/'test'
@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def run(*cmd,cwd=root):
         return subprocess.check_output(cmd,cwd=cwd,text=True,timeout=25)
     run('git','init','-q',root,cwd=path)
-    run('git','config','aef.home',str(F))
+    run('git','config','crewkit.home',str(F))
     run('git','-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-qm','fixture')
     run('git','update-ref','refs/remotes/origin/develop','HEAD')
     run(sys.executable,a,'prepare',root)
@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
     d=child/'junction-test'
     result=subprocess.run(['cmd.exe','/d','/c','mklink','/J',d,child/'.agents/skills'],capture_output=True)
     if result.returncode==0:
-        assert (d/'aef-workflow/SKILL.md').is_file()
+        assert (d/'crewkit-workflow/SKILL.md').is_file()
         d.rmdir()
         print('junction works in linked checkout')
     else:print('junction unavailable')

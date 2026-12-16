@@ -3,7 +3,7 @@ import datetime,subprocess,sys,os,json,hashlib,time,shutil,tempfile
 from pathlib import Path
 F=Path(__file__).resolve().parents[1]
 P=Path.cwd().resolve()
-subprocess.run([sys.executable,F/'scripts/aef.py','doctor',P],check=True)
+subprocess.run([sys.executable,F/'scripts/crewkit.py','doctor',P],check=True)
 commands=json.loads((P/'.ai/project.json').read_bytes())['commands']
 if len(sys.argv)!=2 or sys.argv[1] not in commands:sys.exit('Select one approved command: '+', '.join(commands))
 name=sys.argv[1]

@@ -1,7 +1,7 @@
 {
  "_doc": "Classification of every library skill. Verdicts: required, on-demand, redundant, conflicting, unnecessary, unavailable. Only 'required' entries may be mirrored into checkouts. Evidence is from reading each SKILL.md.",
  "policy": {
-  "orchestrator": "aef-workflow",
+  "orchestrator": "crewkit-workflow",
   "subordinate": "all other skills",
   "mirror_only": [
    "required"
@@ -10,11 +10,11 @@
  "skills": {
   "grilling": [
    "required",
-   "The single requirements-discovery tool named by aef-design ('one discovery tool'). Same grouped-question-with-recommendation shape as Decision Inbox. Sub-agent fact lookups go through First Mate explorer only."
+   "The single requirements-discovery tool named by crewkit-design ('one discovery tool'). Same grouped-question-with-recommendation shape as Decision Inbox. Sub-agent fact lookups go through First Mate explorer only."
   ],
   "tdd": [
    "required",
-   "Test-first tool used by aef-execute."
+   "Test-first tool used by crewkit-execute."
   ],
   "domain-modeling": [
    "required",
@@ -42,7 +42,7 @@
   ],
   "resolving-merge-conflicts": [
    "on-demand",
-   "Narrow procedure; no conflict with AEF."
+   "Narrow procedure; no conflict with CrewKit."
   ],
   "pr": [
    "on-demand",
@@ -58,11 +58,11 @@
   ],
   "to-spec": [
    "conflicting",
-   "Publishes straight to the tracker with ready-for-agent label and depends on setup-matt-pocock-skills. Violates 'no publication without explicit request'. aef-design returns a spec or ADR in docs instead."
+   "Publishes straight to the tracker with ready-for-agent label and depends on setup-matt-pocock-skills. Violates 'no publication without explicit request'. crewkit-design returns a spec or ADR in docs instead."
   ],
   "to-tickets": [
    "conflicting",
-   "Publishes one issue per ticket with ready-for-agent label via tracker setup. Same boundary problem. Needs an AEF-native adapter (decision pending)."
+   "Publishes one issue per ticket with ready-for-agent label via tracker setup. Same boundary problem. Needs a CrewKit-native adapter (decision pending)."
   ],
   "wayfinder": [
    "conflicting",
@@ -70,11 +70,11 @@
   ],
   "implement-spec": [
    "conflicting",
-   "Second orchestrator: implementer, merger subagents and worktrees per ticket. Competes with aef-execute and coord.py ownership."
+   "Second orchestrator: implementer, merger subagents and worktrees per ticket. Competes with crewkit-execute and coord.py ownership."
   ],
   "implement": [
    "conflicting",
-   "Wrapper that chains tdd then code-review. Competes with aef-execute."
+   "Wrapper that chains tdd then code-review. Competes with crewkit-execute."
   ],
   "triage": [
    "conflicting",
@@ -102,7 +102,7 @@
   ],
   "retro": [
    "redundant",
-   "Covered by aef-improve."
+   "Covered by crewkit-improve."
   ],
   "handoff": [
    "redundant",
@@ -164,7 +164,7 @@
  "external_tools": {
   "graphify": [
    "required",
-   "Optional tool: pinned graphifyy==0.9.130 (requirements.graphify.lock) on PATH, aef.graphify or the framework .venv; offline AST only."
+   "Optional tool: pinned graphifyy==0.9.130 (requirements.graphify.lock) on PATH, crewkit.graphify or the framework .venv; offline AST only."
   ],
   "playwright-cli": [
    "required",
@@ -196,14 +196,14 @@
   ],
   "ecc": [
    "unnecessary",
-   "Reference only. Capabilities duplicate aef roles."
+   "Reference only. Capabilities duplicate crewkit roles."
   ],
   "rider-mcp": [
    "unavailable",
-   "Configured in the Claude host but refuses connections (ECONNREFUSED). Optional; AEF uses dotnet CLI."
+   "Configured in the Claude host but refuses connections (ECONNREFUSED). Optional; CrewKit uses dotnet CLI."
   ]
  },
  "conflicting_plugins": {
-  "ponytail@ponytail": "Always-on 'smallest change' instruction layer injected at session and subagent start. Overlaps AEF routing and the project engineering rules; use .ai/engineering.md instead."
+  "ponytail@ponytail": "Always-on 'smallest change' instruction layer injected at session and subagent start. Overlaps CrewKit routing and the project engineering rules; use .ai/engineering.md instead."
  }
 }

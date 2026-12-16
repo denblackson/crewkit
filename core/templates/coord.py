@@ -29,8 +29,8 @@ def shared_root():
 
 
 def pr_info(root, pr):
-    """Merged-state of the recorded PR. AEF_GH points at a stub script in tests."""
-    cmd = [sys.executable, os.environ["AEF_GH"]] if os.environ.get("AEF_GH") else ["gh"]
+    """Merged-state of the recorded PR. CREWKIT_GH points at a stub script in tests."""
+    cmd = [sys.executable, os.environ["CREWKIT_GH"]] if os.environ.get("CREWKIT_GH") else ["gh"]
     return json.loads(subprocess.check_output([*cmd, "pr", "view", str(pr), "--json", "state,headRefName,headRefOid"],
                                               cwd=root, timeout=15, text=True))
 

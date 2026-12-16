@@ -1,5 +1,5 @@
 # Collaborative routing
-Select only needed aef stages. Record owner/session, scope, base SHA, acceptance refs, decisions, checks, skipped stages with reasons and next action in one ignored .ai/tasks/<id>.json using .ai/packet.json. Keep durable knowledge in docs, backlog on its tracker. No transcripts, credentials or private reasoning.
+Select only needed crewkit stages. Record owner/session, scope, base SHA, acceptance refs, decisions, checks, skipped stages with reasons and next action in one ignored .ai/tasks/<id>.json using .ai/packet.json. Keep durable knowledge in docs, backlog on its tracker. No transcripts, credentials or private reasoning.
 - Explanation → targeted context if needed → answer. Audit → scoped findings, evidence and decisions only.
 - Quick typo or trivial fix → execute, targeted verify, deliver. No grill, architecture, full graph rebuild or dual review.
 - Ready issue → ownership and acceptance, context, execute, verify, knowledge-sync if relevant, deliver. Skip duplicate specs and tickets.

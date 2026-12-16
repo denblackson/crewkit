@@ -4,8 +4,8 @@ import tempfile,hashlib,subprocess,sys,json,re,os,datetime,shutil
 P=Path.cwd().resolve()
 F=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-import aef
-G=aef.find_graphify()
+import crewkit
+G=crewkit.find_graphify()
 cache=P/'.ai/cache/ast'
 graph=cache/'graph.json'
 meta=cache/'state.json'

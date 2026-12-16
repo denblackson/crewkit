@@ -2,13 +2,13 @@
 
 **Your AI crew. Your engineering workflow.**
 
-CrewKit is the AI Engineering Framework (AEF): shared skills, agent roles, policies and provider adapters for Codex and Claude Code. Internal names (AEF, the `aef-*` skills, `aef.py`) are unchanged.
+CrewKit is a set of shared skills, agent roles, policies and provider adapters that turn Codex or Claude Code into a structured engineering crew.
 
-> **New here? Start with [START_HERE.md](START_HERE.md): a copy-and-paste prompt that sets up AEF in a new project.**
+> **New here? Start with [START_HERE.md](START_HERE.md): a copy-and-paste prompt that sets up CrewKit in a new project.**
 
 First Mate runs in the main session. Use English for all communication, instructions, prompts, and documentation, regardless of the language of the request.
 
-Edit core/policies, core/roles, core/skills and profiles in this repository. Project-specific skills, roles and notes never live here; they live in the project (see Project-local sources). Both clients use adapters generated from these sources. The vendor registry and SHA-256 hashes live in skills.lock.json. Each checkout records managed files in .ai/framework.lock.json.
+Edit core/policies, core/roles, core/skills and profiles in this repository. Project-specific skills, roles and notes never live here; they live in the project (see Project-local sources). Both clients use adapters generated from these sources. The vendor registry and SHA-256 hashes live in skills.lock.json. Each checkout records managed files in .ai/crewkit.lock.json.
 
 Each project lock records the framework git revision and a dirty flag for uncommitted framework edits, so generated configuration maps to one framework commit. Sync stops if a generated file has local changes. Review the difference, move approved edits into the source, restore the generated file to its last installed state and rerun the preview. Keep hash checks enabled.
 
@@ -18,11 +18,11 @@ Run individual commands from the project root in PowerShell.
 
 ~~~powershell
 $f = "<path to your framework checkout>"   # bash: f=<path to your framework checkout>
-python "$f/scripts/aef.py" doctor .
-python "$f/scripts/aef.py" doctor . --deep
-python "$f/scripts/aef.py" doctor . --json
-python "$f/scripts/aef.py" sync . --dry-run
-python "$f/scripts/aef.py" sync .
+python "$f/scripts/crewkit.py" doctor .
+python "$f/scripts/crewkit.py" doctor . --deep
+python "$f/scripts/crewkit.py" doctor . --json
+python "$f/scripts/crewkit.py" sync . --dry-run
+python "$f/scripts/crewkit.py" sync .
 python "$f/scripts/graph.py" status
 python "$f/scripts/graph.py" build
 python "$f/scripts/graph.py" explain SYMBOL
@@ -34,14 +34,14 @@ Build the graph only when a refresh is needed. If a symbol is ambiguous, pass it
 
 ## Set up another project
 
-Shared AI configuration (AGENTS.md, CLAUDE.md, .ai, .agents, .claude, .codex) is tracked in Git. Machine-local state (.ai/claims, .ai/tasks, .ai/cache, .ai/artifacts, .claude/settings.local.json, .claude/worktrees, secrets) stays untracked. Add core/templates/gitattributes.snippet to the repository's .gitattributes so hash-locked files keep LF on every platform. The prepare command appends only the missing machine-local ignore entries to Git's info/exclude and never hides shared files. A fresh clone or linked worktree that already tracks the configuration is attached on its first bootstrap, sync or update after its files match the lock. Set AEF_HOME or run git config aef.home PATH so the generated bootstrap script can find the framework; no local path is stored in tracked files.
+Shared AI configuration (AGENTS.md, CLAUDE.md, .ai, .agents, .claude, .codex) is tracked in Git. Machine-local state (.ai/claims, .ai/tasks, .ai/cache, .ai/artifacts, .claude/settings.local.json, .claude/worktrees, secrets) stays untracked. Add core/templates/gitattributes.snippet to the repository's .gitattributes so hash-locked files keep LF on every platform. The prepare command appends only the missing machine-local ignore entries to Git's info/exclude and never hides shared files. A fresh clone or linked worktree that already tracks the configuration is attached on its first bootstrap, sync or update after its files match the lock. Set CREWKIT_HOME or run git config crewkit.home PATH so the generated bootstrap script can find the framework; no local path is stored in tracked files.
 
 ~~~powershell
-python "$f/scripts/aef.py" prepare . --dry-run
-python "$f/scripts/aef.py" prepare .
-python "$f/scripts/aef.py" bootstrap . --dry-run
-python "$f/scripts/aef.py" bootstrap .
-python "$f/scripts/aef.py" doctor .
+python "$f/scripts/crewkit.py" prepare . --dry-run
+python "$f/scripts/crewkit.py" prepare .
+python "$f/scripts/crewkit.py" bootstrap . --dry-run
+python "$f/scripts/crewkit.py" bootstrap .
+python "$f/scripts/crewkit.py" doctor .
 ~~~
 
 The project owns its profile in `.ai/project.json`; without one, bootstrap writes a base starter there. Use the generated .ai/project.json as a starting point. Configure the verified base branch, repository, source_roots, commands as argument arrays, sensitive paths, worktree policy and integrations. Add backend, distributed, web and a design reference as needed. Keep secrets out of profiles. Use a distinct profile name for each repository.
@@ -64,7 +64,7 @@ Line endings: the framework repository uses `* -text` in `.gitattributes`. Vendo
 
 Record the backup path printed by sync. Pause framework edits and check task ownership before rollback. Leave active worktrees in place. Start with the newest backup for this checkout, then work backward. The installed lock must match the external receipt. Retain the backups.
 
-If a process stopped during a write, compare each file against the before and after hashes in diff.json. Restore the before copy only when the current file matches after. A missing before value identifies a newly created file. Stop for manual reconciliation on an unknown hash. Preserve working changes and reconcile current.json with .ai/framework.lock.json.
+If a process stopped during a write, compare each file against the before and after hashes in diff.json. Restore the before copy only when the current file matches after. A missing before value identifies a newly created file. Stop for manual reconciliation on an unknown hash. Preserve working changes and reconcile current.json with .ai/crewkit.lock.json.
 
 Locks cover one local Git repository and its linked worktrees. Coordinate separate clones and hosts manually.
 
@@ -84,11 +84,11 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 
 ## Dependencies
 
-- Core (aef.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
+- Core (crewkit.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
 - Tests: `requirements.test.lock` (PyYAML). Install with `python -m venv .venv` and `.venv/Scripts/python -m pip install -r requirements.test.lock`.
-- Optional Graphify: `requirements.graphify.lock` (graphifyy 0.9.130 and its tree-sitter grammars, about 180 MB). Found through `AEF_GRAPHIFY`, `git config aef.graphify`, `PATH` or the framework `.venv`. Without it the doctor reports SKIP and agents search source directly.
+- Optional Graphify: `requirements.graphify.lock` (graphifyy 0.9.130 and its tree-sitter grammars, about 180 MB). Found through `CREWKIT_GRAPHIFY`, `git config crewkit.graphify`, `PATH` or the framework `.venv`. Without it the doctor reports SKIP and agents search source directly.
 - Optional Playwright CLI: `tools/package.json`, installed on demand for the web profile.
-- Backups: `aef.py sync` keeps the 3 newest valid backups per checkout, anything with a file named `keep` inside the backup folder, and drops backup keys whose checkout is gone. Tests set `AEF_BACKUPS` to a temporary folder.
+- Backups: `crewkit.py sync` keeps the 3 newest valid backups per checkout, anything with a file named `keep` inside the backup folder, and drops backup keys whose checkout is gone. Tests set `CREWKIT_BACKUPS` to a temporary folder.
 
 
 ## Quick start

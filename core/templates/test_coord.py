@@ -105,10 +105,10 @@ class RegistryTest(unittest.TestCase):
             (wt / "scratch.txt").write_text("unique")
         tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
         stub = self.base / "gh.py"
-        stub.write_text("import json,os;print(os.environ['AEF_GH_REPLY'])")
-        os.environ["AEF_GH"] = str(stub)
-        os.environ["AEF_GH_REPLY"] = json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip))
-        self.addCleanup(lambda: (os.environ.pop("AEF_GH", None), os.environ.pop("AEF_GH_REPLY", None)))
+        stub.write_text("import json,os;print(os.environ['CREWKIT_GH_REPLY'])")
+        os.environ["CREWKIT_GH"] = str(stub)
+        os.environ["CREWKIT_GH_REPLY"] = json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip))
+        self.addCleanup(lambda: (os.environ.pop("CREWKIT_GH", None), os.environ.pop("CREWKIT_GH_REPLY", None)))
         self.assertEqual(self.command("update", agent, str(issue), "--pr", "9", "--status", status).returncode, 0)
         return wt, record
 
@@ -155,7 +155,7 @@ class RegistryTest(unittest.TestCase):
 
     def test_cleanup_refuses_branch_with_commits_missing_from_the_pr(self):
         wt, record = self.finish("codex", 6, "d6")
-        os.environ["AEF_GH_REPLY"] = json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40))
+        os.environ["CREWKIT_GH_REPLY"] = json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40))
         self.assertNotEqual(self.command("cleanup", "codex", "6", "--apply").returncode, 0)
         self.assertTrue(wt.exists() and record["branch"] in self.branches())
 

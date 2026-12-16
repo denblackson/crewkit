@@ -1,11 +1,11 @@
-"""Read-only AEF infrastructure doctor, run through `aef.py doctor [--deep] [--json]`.
+"""Read-only CrewKit infrastructure doctor, run through `crewkit.py doctor [--deep] [--json]`.
 
 Writes nothing: no locks, no repairs, no git config. Optional integrations never raise the exit code.
 """
 from pathlib import Path
 import json,os,re,shutil,socket,subprocess,sys,tomllib
-import aef
-F=aef.F
+import crewkit
+F=crewkit.F
 PASS,WARN,FAIL,SKIP='PASS','WARN','FAIL','SKIP'
 READ_ONLY_ROLES={'explorer','architect','reviewer','security'}
 SKILL_DIRS=('.agents/skills','.claude/skills')
@@ -48,7 +48,7 @@ def check_framework(r,lock,stale=None):
             r.add('FW05','framework',WARN,f'installed {rev[:12]} is not an ancestor of framework HEAD {head[:12]}: history diverged','installed revision is part of HEAD history','diverged','Review the framework history, then run sync to move to HEAD.')
         else:
             ahead=git(F,'rev-list','--count',rev+'..'+head)[1]
-            if stale:r.add('FW05','framework',WARN,f'framework has {ahead} newer commit(s) that change generated files: '+short(sorted(stale)),'generated files equal the installed revision','update available','Run aef.py sync --dry-run, review, then sync.')
+            if stale:r.add('FW05','framework',WARN,f'framework has {ahead} newer commit(s) that change generated files: '+short(sorted(stale)),'generated files equal the installed revision','update available','Run crewkit.py sync --dry-run, review, then sync.')
             else:r.add('FW05','framework',PASS,f'framework has {ahead} newer commit(s) since installed {rev[:12]}; none change generated files','generated files equal the installed revision','newer commit(s), no generated change','Optional: run sync to record the newer revision.')
     if rc==0:
         dirty=bool(git(F,'status','--porcelain')[1])
@@ -66,9 +66,9 @@ def check_installed_revision(r,lock,name,profile,c):
     import io,tarfile,tempfile
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(fileobj=io.BytesIO(s.stdout)) as tf:tf.extractall(tmp,filter='data')
-        code=('import sys,json;sys.path.insert(0,sys.argv[1]+"/scripts");import aef;from pathlib import Path\n'
+        code=('import sys,json;sys.path.insert(0,sys.argv[1]+"/scripts");import crewkit;from pathlib import Path\n'
               'c=Path(sys.argv[2]);prof=json.loads(sys.argv[3])\n'
-              'print(json.dumps({k:aef.sha(v) for k,v in aef.render(c,prof).items() if k!=aef.LOCK}))')
+              'print(json.dumps({k:crewkit.sha(v) for k,v in crewkit.render(c,prof).items() if k!=crewkit.LOCK}))')
         s=subprocess.run([sys.executable,'-c',code,tmp,str(c),json.dumps(profile)],capture_output=True,text=True)
     if s.returncode!=0:return skip('installed revision could not be rendered: '+s.stderr.strip()[-80:])
     want=json.loads(s.stdout);have=lock.get('files',{})
@@ -83,13 +83,13 @@ def check_lock(r,p,lock,desired):
         if not f.is_file():missing.append(k);continue
         b=f.read_bytes()
         lf=b.replace(b'\r\n',b'\n')
-        if aef.sha(b)==h:continue
-        (eol if h in (aef.sha(lf),aef.sha(lf.replace(b'\n',b'\r\n'))) else modified).append(k)
+        if crewkit.sha(b)==h:continue
+        (eol if h in (crewkit.sha(lf),crewkit.sha(lf.replace(b'\n',b'\r\n'))) else modified).append(k)
     r.add('LK01','lock',FAIL if modified or missing else PASS,f'{len(files)} managed files verified' if not (modified or missing) else f'modified: {short(modified)}; missing: {short(missing)}','every managed file matches its lock hash',f'{len(modified)} modified, {len(missing)} missing','Do not edit generated files. Move approved edits into the framework source, restore the file from git, run sync.')
     if eol:r.add('LK02','lock',WARN,'line-ending drift only: '+short(eol),'files stored with LF',f'{len(eol)} differ by CRLF','Add core/templates/gitattributes.snippet to .gitattributes and re-checkout, or run sync.')
     if desired is None:return None
-    stale=[k for k in set(desired)|set(files) if k!=aef.LOCK and aef.sha(desired.get(k))!=files.get(k)]
-    r.add('LK03','lock',WARN if stale else PASS,'lock differs from the canonical render: '+short(sorted(stale)) if stale else 'lock equals the canonical render','sync would make 0 changes',f'{len(stale)} pending changes','Run aef.py sync --dry-run, then sync.')
+    stale=[k for k in set(desired)|set(files) if k!=crewkit.LOCK and crewkit.sha(desired.get(k))!=files.get(k)]
+    r.add('LK03','lock',WARN if stale else PASS,'lock differs from the canonical render: '+short(sorted(stale)) if stale else 'lock equals the canonical render','sync would make 0 changes',f'{len(stale)} pending changes','Run crewkit.py sync --dry-run, then sync.')
     unmanaged=[f.relative_to(p).as_posix() for b in ('.agents/skills','.claude/skills','.codex/agents','.claude/agents') for f in (p/b).rglob('*') if f.is_file() and f.relative_to(p).as_posix() not in desired and f.relative_to(p).as_posix() not in files]
     r.add('LK04','lock',FAIL if unmanaged else PASS,'unmanaged discovery files: '+short(unmanaged) if unmanaged else 'no unmanaged discovery files','only managed files under discovery paths',f'{len(unmanaged)} unmanaged','Move the file into the framework source or delete it, then sync.')
     return stale
@@ -109,17 +109,17 @@ def check_skills(r,p,profile,gov,reg):
             m=meta(text)
             if m.get('name')!=n or not m.get('description'):invalid.append(f'{base}/{n}')
     miss_req=[n for n in required if n in bad]
-    r.add('SK01','skills',FAIL if miss_req else PASS,'missing AEF skills: '+short(miss_req) if miss_req else f'{len(required)} AEF skills present for {"/".join(profile["_providers"])}','all AEF skills in both provider directories',f'{len(miss_req)} missing','Run sync to regenerate the provider skill directories.')
+    r.add('SK01','skills',FAIL if miss_req else PASS,'missing CrewKit skills: '+short(miss_req) if miss_req else f'{len(required)} CrewKit skills present for {"/".join(profile["_providers"])}','all AEF skills in both provider directories',f'{len(miss_req)} missing','Run sync to regenerate the provider skill directories.')
     miss_proj=[n for n in bad if n not in required]
     r.add('SK02','skills',FAIL if miss_proj else PASS,'missing project skills: '+short(miss_proj) if miss_proj else f'{len(names)-len(required)} project skills present','project.json skills installed',f'{len(miss_proj)} missing','Run sync, or remove the skill from the project profile.')
     r.add('SK03','skills',FAIL if invalid else PASS,'invalid skill metadata: '+short(invalid) if invalid else 'frontmatter name and description valid','name equals directory and description is non-empty',f'{len(invalid)} invalid','Fix the SKILL.md frontmatter in the canonical source and sync.')
     local=reg.get('local',{})
-    own=aef.source_dir(profile['name'],p)/'skills'
+    own=crewkit.source_dir(profile['name'],p)/'skills'
     unreg=[n for n in profile.get('skills',[]) if n not in local and not (own/n).is_dir()]
     drift=[]
     for n in profile.get('skills',[]):
         if n in local and not (own/n).is_dir():
-            try:aef.verify(F/'core/vendor/local'/n,local[n])
+            try:crewkit.verify(F/'core/vendor/local'/n,local[n])
             except Exception:drift.append(n)
     r.add('SK04','skills',FAIL if unreg or drift else PASS,'project skills registered, source hashes match' if not (unreg or drift) else f'unregistered: {short(unreg)}; source drift: {short(drift)}','project skills registered with matching source hashes',f'{len(unreg)} unregistered, {len(drift)} drifted','Update skills.lock.json after reviewing the diff, or restore the vendored source.')
     verdicts={n:v[0] for n,v in gov.get('skills',{}).items()}
@@ -133,7 +133,7 @@ def check_skills(r,p,profile,gov,reg):
         for dep in re.findall(r'Skill tool with "([a-z0-9-]+)"',text):
             if dep not in installed:refs.setdefault(n,set()).add(dep)
     r.add('SK07','skills',WARN if refs else PASS,'unresolved skill references: '+short([f'{k}->{sorted(v)}' for k,v in refs.items()]) if refs else 'skill references resolve to installed skills','referenced skills are installed',f'{len(refs)} skills with gaps','Install the referenced skill, or drop the reference in the canonical source.')
-    trees=[{f.relative_to(p/b).as_posix():aef.sha(f.read_bytes()) for f in (p/b).rglob('*') if f.is_file()} for b in dirs]
+    trees=[{f.relative_to(p/b).as_posix():crewkit.sha(f.read_bytes()) for f in (p/b).rglob('*') if f.is_file()} for b in dirs]
     diff=[k for k in set(trees[0])|set(trees[-1]) if trees[0].get(k)!=trees[-1].get(k)] if len(trees)==2 else []
     if len(trees)==2:r.add('PR01','providers',FAIL if diff else PASS,'skill trees differ: '+short(sorted(diff)) if diff else 'Codex and Claude skill trees are identical','.agents/skills equals .claude/skills',f'{len(diff)} differ','Do not edit either tree. Restore from git and run sync.')
 
@@ -177,8 +177,8 @@ def check_git(r,p,lock,profile):
     if rc!=0:
         for i in ('GT01','GT02','GT03','GT04'):r.add(i,'git',SKIP,'not a git checkout','git checkout','none','Run inside a git checkout.')
         return
-    bad=aef.unignored(p,list(aef.LOCAL.values()))
-    r.add('GT01','git',FAIL if bad else PASS,'machine-local paths not ignored: '+short(bad) if bad else 'claims, tasks, cache, artifacts, local settings are ignored','machine-local AI paths ignored','not ignored: '+short(bad),'Run aef.py prepare, or add them to .gitignore.')
+    bad=crewkit.unignored(p,list(crewkit.LOCAL.values()))
+    r.add('GT01','git',FAIL if bad else PASS,'machine-local paths not ignored: '+short(bad) if bad else 'claims, tasks, cache, artifacts, local settings are ignored','machine-local AI paths ignored','not ignored: '+short(bad),'Run crewkit.py prepare, or add them to .gitignore.')
     tracked=git(p,'ls-files','--','.ai/claims','.ai/tasks','.ai/cache','.ai/artifacts','.claude/settings.local.json','.claude/worktrees')[1]
     r.add('GT02','git',FAIL if tracked else PASS,'machine-local files are tracked: '+short(tracked.split()) if tracked else 'no machine-local file is tracked','none tracked','tracked' if tracked else 'none','git rm --cached the listed files and ignore them.')
     files=list(lock.get('files',{}))
@@ -196,12 +196,12 @@ def check_git(r,p,lock,profile):
         if f.is_file():
             b=f.read_bytes()
             if MACHINE_PATH.search(b) or str(F).encode() in b or str(F).replace('\\','/').encode() in b:hits.append(k)
-    r.add('GT05','git',FAIL if hits else PASS,'machine-specific paths in: '+short(hits) if hits else 'no hardcoded machine paths in managed files','portable managed files',f'{len(hits)} files','Use AEF_HOME or git config aef.home; fix the generator in the framework.')
+    r.add('GT05','git',FAIL if hits else PASS,'machine-specific paths in: '+short(hits) if hits else 'no hardcoded machine paths in managed files','portable managed files',f'{len(hits)} files','Use CREWKIT_HOME or git config crewkit.home; fix the generator in the framework.')
     sec=[]
     for k in files:
         f=p/k
         if f.is_file():
-            try:aef.scan(f.read_bytes())
+            try:crewkit.scan(f.read_bytes())
             except ValueError:sec.append(k)
     r.add('GT06','git',FAIL if sec else PASS,'possible secrets in: '+short(sec) if sec else 'no secret patterns in managed files','no secrets','none' if not sec else str(len(sec)),'Remove the secret and rotate it.')
 
@@ -265,8 +265,8 @@ def check_graph(r,p):
             if f.is_symlink() or (f.exists() and f.stat().st_nlink>1):unsafe.append(f.name)
         except OSError:pass
     r.add('GR03','graph',FAIL if unsafe else PASS,'unsafe cache link: '+short(unsafe) if unsafe else 'graph cache files are plain files','no symlink or hardlink in the graph cache',f'{len(unsafe)} linked','Delete the linked cache file after review and rebuild; links can redirect writes outside the checkout.')
-    g=aef.find_graphify()
-    r.add('GR01','graph',PASS if g else SKIP,'graphify found: '+g.name if g else 'graphify not installed (optional)','graphify on PATH, aef.graphify or the framework venv','missing','Optional: install graphifyy from requirements.graphify.lock and put it on PATH or set aef.graphify; source search works without it.',required=False)
+    g=crewkit.find_graphify()
+    r.add('GR01','graph',PASS if g else SKIP,'graphify found: '+g.name if g else 'graphify not installed (optional)','graphify on PATH, crewkit.graphify or the framework venv','missing','Optional: install graphifyy from requirements.graphify.lock and put it on PATH or set crewkit.graphify; source search works without it.',required=False)
     if not g:r.add('GR02','graph',SKIP,'graphify unavailable','fresh graph','not checked','',required=False);return
     s=subprocess.run([sys.executable,str(F/'scripts/graph.py'),'status'],cwd=p,capture_output=True,text=True)
     msg=(s.stdout+s.stderr).strip()
@@ -312,30 +312,32 @@ def check_bootstrap(r,p,lock,deep,desired_fn):
     text=b.read_text(encoding='utf8')
     ok=lock.get('project','') in text and not MACHINE_PATH.search(text.encode())
     r.add('BS01','bootstrap',PASS if ok else FAIL,'bootstrap.py is portable and names the project' if ok else 'bootstrap.py embeds a local path or wrong project','portable bootstrap for '+lock.get('project',''),'not portable','Fix the generator in the framework and sync.')
-    home=os.environ.get('AEF_HOME') or git(p,'config','--get','aef.home')[1]
-    r.add('BS02','bootstrap',PASS if home and norm(home)==norm(F) else WARN,'AEF_HOME or aef.home points at this framework' if home and norm(home)==norm(F) else 'AEF_HOME/aef.home unset or points elsewhere','resolves to '+F.name,home or 'unset','Run: git config --local aef.home <framework checkout>',required=False)
+    home=os.environ.get('CREWKIT_HOME') or git(p,'config','--get','crewkit.home')[1]
+    r.add('BS02','bootstrap',PASS if home and norm(home)==norm(F) else WARN,'CREWKIT_HOME or crewkit.home points at this framework' if home and norm(home)==norm(F) else 'CREWKIT_HOME/crewkit.home unset or points elsewhere','resolves to '+F.name,home or 'unset','Run: git config --local crewkit.home <framework checkout>',required=False)
     if deep:
         d1,d2=desired_fn(),desired_fn()
-        same=d1 is not None and {k:aef.sha(v) for k,v in d1.items()}=={k:aef.sha(v) for k,v in d2.items()}
+        same=d1 is not None and {k:crewkit.sha(v) for k,v in d1.items()}=={k:crewkit.sha(v) for k,v in d2.items()}
         r.add('BS03','bootstrap',PASS if same else FAIL,'two renders are byte-identical' if same else 'render is not deterministic','deterministic render','differs','Fix nondeterminism in the framework renderer.')
 
 def main(p,project,deep,as_json):
-    home=Path(os.environ.get('AEF_DOCTOR_HOME') or Path.home())
+    home=Path(os.environ.get('CREWKIT_DOCTOR_HOME') or Path.home())
     r=Report()
-    lockf=p/aef.LOCK
+    lockf=p/crewkit.LOCK
     rc,top=git(p,'rev-parse','--show-toplevel')
     if rc==0 and norm(top)!=norm(p):r.add('CF00','project',FAIL,f'run at the checkout root, not {p}','checkout root','subdirectory','cd to the repository root.')
+    if not lockf.is_file() and (p/crewkit.LEGACY_LOCK).is_file():
+        r.add('LK00','lock',FAIL,'legacy lock .ai/framework.lock.json from before the CrewKit rename','crewkit.lock.json','legacy name','Run crewkit.py sync once to migrate it.');return emit(r,p,deep,as_json,{})
     if not lockf.is_file():
-        r.add('LK00','lock',FAIL,'no .ai/framework.lock.json','bootstrapped checkout','missing','Run aef.py prepare, then bootstrap.')
+        r.add('LK00','lock',FAIL,'no .ai/crewkit.lock.json','bootstrapped checkout','missing','Run crewkit.py prepare, then bootstrap.')
         return emit(r,p,deep,as_json,{})
     try:lock=jload(lockf)
     except Exception:
         r.add('LK00','lock',FAIL,'lock is not valid JSON','valid lock','parse error','Restore from git; then sync.');return emit(r,p,deep,as_json,{})
     name=project or lock.get('project') or p.name
-    c=aef.source_dir(name,p)
+    c=crewkit.source_dir(name,p)
     try:
-        profile,source=aef.load_profile(name,p,lock.get('files',{}))
-        profile=aef.with_runtime(profile,source,lock.get('files',{}))
+        profile,source=crewkit.load_profile(name,p,lock.get('files',{}))
+        profile=crewkit.with_runtime(profile,source,lock.get('files',{}))
     except Exception as e:
         r.add('PJ01','project',FAIL,'profile invalid: '+str(e)[:100],'valid profile','error','Fix .ai/project.json or the framework profile.');return emit(r,p,deep,as_json,lock)
     prov=profile['_providers']
@@ -352,7 +354,7 @@ def main(p,project,deep,as_json):
     else:r.add('PJ02','project',FAIL,'.ai/project.json missing','present','missing','Run sync.')
     holder={}
     def render():
-        try:return aef.render(c,profile)
+        try:return crewkit.render(c,profile)
         except Exception as e:holder['err']=str(e)[:100];return None
     desired=render()
     if desired is None:r.add('LK05','lock',FAIL,'canonical sources do not render: '+holder['err'],'framework sources render cleanly','error','Fix vendor drift or the profile in the framework.')
@@ -360,8 +362,8 @@ def main(p,project,deep,as_json):
     check_framework(r,lock,stale)
     check_installed_revision(r,lock,name,profile,c)
     try:
-        vault,receipt=aef.vault_of(p)
-        if not receipt.exists():r.add('RC01','lock',WARN,'no external receipt: this checkout is not attached yet','receipt equals lock','absent','Run aef.py sync once to attach a clone or linked worktree.')
+        vault,receipt=crewkit.vault_of(p)
+        if not receipt.exists():r.add('RC01','lock',WARN,'no external receipt: this checkout is not attached yet','receipt equals lock','absent','Run crewkit.py sync once to attach a clone or linked worktree.')
         else:r.add('RC01','lock',PASS if receipt.read_bytes()==lockf.read_bytes() else FAIL,'external receipt matches the lock' if receipt.read_bytes()==lockf.read_bytes() else 'lock differs from the external receipt','receipt equals lock','differs','Inspect manual edits to the lock; restore it or roll back.')
     except Exception:r.add('RC01','lock',SKIP,'receipt check needs a git checkout','receipt','n/a','')
     reg=jload(F/'skills.lock.json')

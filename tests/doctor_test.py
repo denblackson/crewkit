@@ -6,7 +6,7 @@ checks are deterministic and nothing touches the real framework history, claims 
 from pathlib import Path
 import hashlib,json,os,shutil,subprocess,sys,tempfile,unittest
 import atexit,os,shutil,tempfile
-_B=tempfile.mkdtemp(prefix='aef-backups-');os.environ['AEF_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True)
+_B=tempfile.mkdtemp(prefix='crewkit-backups-');os.environ['CREWKIT_BACKUPS']=_B;atexit.register(shutil.rmtree,_B,True)
 REAL=Path(__file__).resolve().parents[1]
 G=['git','-c','user.name=Test','-c','user.email=test@example.invalid']
 def tree(root):
@@ -28,17 +28,17 @@ class Doctor(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(lambda:(subprocess.run(['cmd.exe','/d','/c','rmdir',str(Path(t.name)/'fw'/'.venv')],capture_output=True),t.cleanup()))
         self.t=Path(t.name);self.F=self.t/'fw';self.F.mkdir();make_framework(self.F)
-        self.A=self.F/'scripts/aef.py';self.p=self.t/'sample';self.home=self.t/'home';self.home.mkdir()
-        self.env=dict(os.environ,AEF_DOCTOR_HOME=str(self.home))
+        self.A=self.F/'scripts/crewkit.py';self.p=self.t/'sample';self.home=self.t/'home';self.home.mkdir()
+        self.env=dict(os.environ,CREWKIT_DOCTOR_HOME=str(self.home))
         self.run_('git','init','-q',self.p,cwd=self.t)
-        self.run_('git','config','aef.home',str(self.F))
-        self.aef('prepare');self.aef('bootstrap')
+        self.run_('git','config','crewkit.home',str(self.F))
+        self.crewkit('prepare');self.crewkit('bootstrap')
         (self.p/'.gitattributes').write_text('* text=auto\n'+(self.F/'core/templates/gitattributes.snippet').read_text())
         self.run_('git','add','-A');self.run_(*G,'commit','-qm','base')
     def run_(self,*cmd,cwd=None):
         r=subprocess.run(cmd,cwd=cwd or self.p,capture_output=True,text=True,env=self.env)
         self.assertEqual(r.returncode,0,r.stderr);return r.stdout
-    def aef(self,action,*a,root=None):return self.run_(sys.executable,self.A,action,root or self.p,*a)
+    def crewkit(self,action,*a,root=None):return self.run_(sys.executable,self.A,action,root or self.p,*a)
     def doc(self,*a,root=None,path=None):
         r=subprocess.run([sys.executable,path or self.A,'doctor',root or self.p,'--json',*a],capture_output=True,text=True,env=self.env)
         d=json.loads(r.stdout);d['rc']=r.returncode;d['by']={}
@@ -57,10 +57,10 @@ class Doctor(unittest.TestCase):
         for c in d['checks']:self.assertEqual(set(c),{'id','component','required','status','evidence','expected','actual','remediation'})
         self.assertEqual(self.st(d,'LK06'),'PASS');self.assertEqual(self.st(d,'FW05'),'PASS')
     def test_missing_required_skill(self):
-        shutil.rmtree(self.p/'.agents/skills/aef-design')
+        shutil.rmtree(self.p/'.agents/skills/crewkit-design')
         d=self.doc();self.assertEqual(self.st(d,'SK01'),'FAIL');self.assertEqual(d['rc'],1)
     def test_invalid_skill_metadata(self):
-        for b in ('.claude','.agents'):self.edit(b+'/skills/aef-verify/SKILL.md',lambda b:b.replace(b'name: aef-verify',b'name: other',1))
+        for b in ('.claude','.agents'):self.edit(b+'/skills/crewkit-verify/SKILL.md',lambda b:b.replace(b'name: crewkit-verify',b'name: other',1))
         self.assertEqual(self.st(self.doc(),'SK03'),'FAIL')
     def test_agent_permissions(self):
         self.edit('.claude/agents/reviewer.md',lambda b:b.replace(b'tools: Read, Grep, Glob',b'tools: Read, Grep, Glob, Edit',1))
@@ -69,25 +69,25 @@ class Doctor(unittest.TestCase):
         (self.p/'.codex/agents/security.toml').unlink()
         self.assertEqual(self.st(self.doc(),'AG01'),'FAIL')
     def test_adapter_drift(self):
-        self.edit('.claude/skills/aef-verify/SKILL.md',lambda b:b+b'\nextra\n')
+        self.edit('.claude/skills/crewkit-verify/SKILL.md',lambda b:b+b'\nextra\n')
         d=self.doc();self.assertEqual(self.st(d,'PR01'),'FAIL');self.assertEqual(self.st(d,'LK01'),'FAIL')
     def test_modified_managed_file(self):
         self.edit('AGENTS.md',lambda b:b+b'edit\n')
         d=self.doc();self.assertEqual(self.st(d,'LK01'),'FAIL');self.assertEqual(d['rc'],1)
     def test_missing_framework_revision(self):
-        f=self.p/'.ai/framework.lock.json';l=json.loads(f.read_text());l['framework']['revision']='ab'*20
+        f=self.p/'.ai/crewkit.lock.json';l=json.loads(f.read_text());l['framework']['revision']='ab'*20
         f.write_text(json.dumps(l))
         d=self.doc();self.assertEqual(self.st(d,'FW02'),'FAIL');self.assertEqual(self.st(d,'LK06'),'SKIP')
     def test_lock_not_produced_by_installed_revision(self):
         f=self.p/'.ai/WORKFLOW.md';f.write_bytes(f.read_bytes()+b'\nlocal\n')
-        lf=self.p/'.ai/framework.lock.json';l=json.loads(lf.read_text())
+        lf=self.p/'.ai/crewkit.lock.json';l=json.loads(lf.read_text())
         l['files']['.ai/WORKFLOW.md']=hashlib.sha256(f.read_bytes()).hexdigest();lf.write_text(json.dumps(l))
         d=self.doc();self.assertEqual(self.st(d,'LK01'),'PASS');self.assertEqual(self.st(d,'LK06'),'FAIL');self.assertEqual(self.st(d,'LK03'),'WARN');self.assertEqual(self.st(d,'RC01'),'FAIL');self.assertEqual(d['rc'],1)
     def test_newer_framework_that_changes_output(self):
         self.fw_commit('core/policies/routing.md',(self.F/'core/policies/routing.md').read_text(encoding='utf8')+'\nExtra rule.\n','policy')
         d=self.doc();self.assertEqual(self.st(d,'LK06'),'PASS')
         c=d['by']['FW05'][0];self.assertEqual(c['status'],'WARN');self.assertIn('1 newer',c['evidence']);self.assertIn('routing.md',c['evidence']);self.assertEqual(self.st(d,'LK03'),'WARN');self.assertEqual(d['rc'],0)
-        self.aef('sync');d=self.doc();self.assertEqual(self.st(d,'FW05'),'PASS');self.assertEqual(self.st(d,'LK06'),'PASS')
+        self.crewkit('sync');d=self.doc();self.assertEqual(self.st(d,'FW05'),'PASS');self.assertEqual(self.st(d,'LK06'),'PASS')
     def test_newer_framework_without_output_change(self):
         self.fw_commit('NOTES.md','doc only\n','docs')
         c=self.doc()['by']['FW05'][0];self.assertEqual(c['status'],'PASS',c);self.assertIn('1 newer',c['evidence']);self.assertIn('none change generated files',c['evidence'])
@@ -96,7 +96,7 @@ class Doctor(unittest.TestCase):
         d=self.doc();self.assertEqual(self.st(d,'FW05'),'WARN') if d['by']['FW02'][0]['status']=='PASS' else self.assertEqual(self.st(d,'FW02'),'FAIL')
     def test_dirty_framework_at_install_is_not_verified(self):
         (self.F/'NOTES.md').write_text('uncommitted\n');self.p=self.t/'dirty'
-        self.run_('git','init','-q',self.p,cwd=self.t);self.run_('git','config','aef.home',str(self.F));self.aef('prepare');self.aef('bootstrap')
+        self.run_('git','init','-q',self.p,cwd=self.t);self.run_('git','config','crewkit.home',str(self.F));self.crewkit('prepare');self.crewkit('bootstrap')
         d=self.doc();self.assertEqual(self.st(d,'LK06'),'SKIP');self.assertEqual(self.st(d,'FW04'),'WARN');self.assertEqual(d['rc'],0)
     def test_ignore_policy(self):
         (self.p/'.git/info/exclude').write_text('')
@@ -154,11 +154,11 @@ class Doctor(unittest.TestCase):
     def test_fresh_clone_and_linked_worktree(self):
         clone=self.t/'clone'
         self.run_('git','clone','-q','-c','core.autocrlf=true',self.p,clone,cwd=self.t)
-        self.run_('git','config','aef.home',str(self.F),cwd=clone)
+        self.run_('git','config','crewkit.home',str(self.F),cwd=clone)
         self.assertEqual(self.st(self.doc(root=clone),'GT01'),'FAIL')
-        self.aef('prepare',root=clone)
+        self.crewkit('prepare',root=clone)
         d=self.doc(root=clone);self.assertEqual(d['rc'],0,self.fails(d));self.assertEqual(self.st(d,'RC01'),'WARN');self.assertEqual(self.st(d,'LK06'),'PASS')
-        self.aef('sync',root=clone);self.assertEqual(self.st(self.doc(root=clone),'RC01'),'PASS')
+        self.crewkit('sync',root=clone);self.assertEqual(self.st(self.doc(root=clone),'RC01'),'PASS')
         child=self.t/'child';self.run_('git','worktree','add','-q','-b','y',child)
         d=self.doc(root=child);self.assertEqual(d['rc'],0,self.fails(d))
     def test_windows_line_endings(self):

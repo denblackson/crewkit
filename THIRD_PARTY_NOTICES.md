@@ -1,6 +1,6 @@
 # Third-party notices
 
-AEF vendors the following work under its original licenses. License texts are in `sources/`; pinned revisions and hashes are in `skills.lock.json`.
+CrewKit vendors the following work under its original licenses. License texts are in `sources/`; pinned revisions and hashes are in `skills.lock.json`.
 
 | Component | Upstream | License | Where |
 |---|---|---|---|
