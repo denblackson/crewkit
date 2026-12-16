@@ -115,7 +115,7 @@ for action in ['bootstrap','doctor']:
     add(LOCK,encode(dict(version=read(F/'VERSION').strip(),framework=revision(),project=profile.get('name') or c.name,files={k:sha(b) for k,b in out.items()})))
     return out
 def default_profile(name):
-    return dict(name=name,profiles=['base'],base=None,commands={},skills=[],source_roots=[],sensitive=[],publish='explicit permission')
+    return dict(name=name,profiles=['base'],base=None,commands={},skills=['grilling','grill-with-docs','domain-modeling'],source_roots=[],sensitive=[],publish='explicit permission')
 def find_graphify():
     """Optional tool: CREWKIT_GRAPHIFY, then git config crewkit.graphify, then PATH, then the framework venv."""
     cfg=os.environ.get('CREWKIT_GRAPHIFY') or subprocess.run(['git','config','--get','crewkit.graphify'],capture_output=True,text=True).stdout.strip()

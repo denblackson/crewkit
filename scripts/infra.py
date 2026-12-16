@@ -139,6 +139,8 @@ def check_skills(r,p,profile,gov,reg):
         for dep in re.findall(r'Skill tool with "([a-z0-9-]+)"',text):
             if dep not in installed:refs.setdefault(n,set()).add(dep)
     r.add('SK07','skills',WARN if refs else PASS,'unresolved skill references: '+short([f'{k}->{sorted(v)}' for k,v in refs.items()]) if refs else 'skill references resolve to installed skills','referenced skills are installed',f'{len(refs)} skills with gaps','Install the referenced skill, or drop the reference in the canonical source.')
+    route=[n for n in ('grilling','grill-with-docs','domain-modeling') if n not in installed]
+    r.add('SK08','skills',WARN if route else PASS,'discussion-route skills not installed: '+short(route) if route else 'discussion-route skills (grilling, grill-with-docs, domain-modeling) are installed','routing.md discussion routes can run','missing '+', '.join(route) if route else 'none','Add them to skills in .ai/project.json and run sync.')
     trees=[{f.relative_to(p/b).as_posix():crewkit.sha(f.read_bytes()) for f in (p/b).rglob('*') if f.is_file()} for b in dirs]
     diff=[k for k in set(trees[0])|set(trees[-1]) if trees[0].get(k)!=trees[-1].get(k)] if len(trees)==2 else []
     if len(trees)==2:r.add('PR01','providers',FAIL if diff else PASS,'skill trees differ: '+short(sorted(diff)) if diff else 'Codex and Claude skill trees are identical','.agents/skills equals .claude/skills',f'{len(diff)} differ','Do not edit either tree. Restore from git and run sync.')

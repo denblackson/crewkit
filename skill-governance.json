@@ -97,8 +97,8 @@
    "Wrapper that calls grilling."
   ],
   "grill-with-docs": [
-   "redundant",
-   "Wrapper that calls grilling and domain-modeling; both already available."
+   "required",
+   "Route C entry point in routing.md: a thin wrapper that calls grilling and domain-modeling, which must be installed with it (doctor SK07 checks the references)."
   ],
   "retro": [
    "redundant",

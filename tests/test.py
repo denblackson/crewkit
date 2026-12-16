@@ -273,6 +273,27 @@ class Defects(unittest.TestCase):
             p=self.project(t);(p/'.ai/project').mkdir(exist_ok=True);(p/'.ai/project/engineering.md').write_text('Keep functions under 20 lines.\n')
             subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
             self.assertIn('Keep functions under 20 lines.',(p/'.ai/engineering.md').read_text());self.assertIn('.ai/engineering.md',(p/'AGENTS.md').read_text())
+class Routes(unittest.TestCase):
+    """Discussion routes: one policy source, governed skills actually installed."""
+    def test_routing_and_governance(self):
+        r=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        for need in ('# Discussion routes','Route A','Route B, `grilling`','Route C, `grill-with-docs`','never by task size','Escalation','do not restart or repeat answered questions','never rewrite an approved decision','`grill-me` duplicates `grilling`'):self.assertIn(need,r)
+        gov=json.loads((F/'skill-governance.json').read_text(encoding='utf8'))['skills']
+        for n in ('grilling','grill-with-docs','domain-modeling'):self.assertEqual(gov[n][0],'required')
+        self.assertEqual(gov['grill-me'][0],'redundant')
+        self.assertIn('discussion route',(F/'core/skills/crewkit-design/SKILL.md').read_text(encoding='utf8'))
+        for other in ('crewkit-workflow','crewkit-context','crewkit-knowledge-sync'):self.assertNotIn('grill',(F/'core/skills'/other/'SKILL.md').read_text(encoding='utf8'))
+    def test_route_skills_installed_and_doctor_flags_missing(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
+            for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,str(p)],check=True,capture_output=True)
+            for n in ('grilling','grill-with-docs','domain-modeling'):
+                for root in ('.claude/skills','.agents/skills'):self.assertTrue((p/root/n/'SKILL.md').is_file(),root+'/'+n)
+            d=lambda:{c['id']:c['status'] for c in json.loads(subprocess.run([sys.executable,A,'doctor',str(p),'--json'],text=True,capture_output=True).stdout)['checks']}
+            self.assertEqual(d()['SK08'],'PASS')
+            f=p/'.ai/project.json';prof=json.loads(f.read_text());prof['skills']=['grilling'];f.write_text(json.dumps(prof))
+            subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
+            self.assertEqual(d()['SK08'],'WARN')
 class Readiness(unittest.TestCase):
     """#11: one deterministic readiness result from the doctor rows."""
     def row(self,status,kind=None):return dict(status=status,kind=kind)
