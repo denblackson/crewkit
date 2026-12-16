@@ -34,7 +34,7 @@ def load_profile(name,p,files=()):
     """The project owns its profile: .ai/project.json, else defaults (bootstrap writes that file as a starter)."""
     own=p/'.ai/project.json'
     if own.exists():
-        d=json.loads(read(own));check(isinstance(d,dict),'.ai/project.json must be an object')
+        d=json.loads(own.read_text(encoding='utf-8-sig'));check(isinstance(d,dict),'.ai/project.json must be an object')
         return d,'project'
     return default_profile(name),'default'
 def source_dir(name,p):

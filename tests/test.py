@@ -253,6 +253,26 @@ class Discovery(unittest.TestCase):
         for role in ('explorer','architect','backend','frontend','reviewer','security'):self.assertTrue((F/'core'/'roles'/(role+'.md')).exists())
         for need in ('session only','self-review is not an independent review','never works around a provider restriction'):self.assertIn(need,guide)
         self.assertIn('never present self-review as independent review',(F/'core'/'policies'/'routing.md').read_text(encoding='utf8'))
+class Defects(unittest.TestCase):
+    """#14 and #15: demonstrated onboarding defects from the v0.1.1 clean installs."""
+    def project(self,t):
+        p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
+        for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,str(p)],check=True,capture_output=True)
+        return p
+    def test_bom_in_project_json_is_accepted(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=self.project(t);f=p/'.ai/project.json';f.write_bytes(b'\xef\xbb\xbf'+f.read_bytes())
+            for a in ('sync','bootstrap'):
+                r=subprocess.run([sys.executable,A,a,str(p)],text=True,capture_output=True);self.assertEqual(r.returncode,0,r.stderr[-300:])
+            r=subprocess.run([sys.executable,A,'doctor',str(p),'--json'],text=True,capture_output=True);self.assertEqual(json.loads(r.stdout)['summary']['FAIL'],0)
+            self.assertTrue(f.read_bytes().startswith(b'\xef\xbb\xbf'))
+    def test_existing_user_rules_flow_into_engineering_md(self):
+        setup=(F/'SETUP.md').read_text(encoding='utf8')
+        for need in ('Ask the user before touching it','.ai/project/engineering.md','keep applying','Without approval, stop and report BLOCKED'):self.assertIn(need,setup)
+        with tempfile.TemporaryDirectory() as t:
+            p=self.project(t);(p/'.ai/project').mkdir(exist_ok=True);(p/'.ai/project/engineering.md').write_text('Keep functions under 20 lines.\n')
+            subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
+            self.assertIn('Keep functions under 20 lines.',(p/'.ai/engineering.md').read_text());self.assertIn('.ai/engineering.md',(p/'AGENTS.md').read_text())
 class Readiness(unittest.TestCase):
     """#11: one deterministic readiness result from the doctor rows."""
     def row(self,status,kind=None):return dict(status=status,kind=kind)

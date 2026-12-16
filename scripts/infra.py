@@ -27,7 +27,7 @@ def readiness(rows):
 def git(p,*a):
     r=subprocess.run(['git','--no-optional-locks','-C',str(p),*a],capture_output=True,text=True)
     return r.returncode,r.stdout.strip()
-def jload(path):return json.loads(Path(path).read_text(encoding='utf8'))
+def jload(path):return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 def meta(text):
     parts=text.replace('\r\n','\n').split('---',2)
     if len(parts)<3 or parts[0].strip():return {}
