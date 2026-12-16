@@ -1,4 +1,4 @@
-# CrewKit 3.1.0
+# CrewKit 0.1.0
 
 **Your AI crew. Your engineering workflow.**
 
@@ -91,9 +91,17 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 - Backups: `crewkit.py sync` keeps the 3 newest valid backups per checkout, anything with a file named `keep` inside the backup folder, and drops backup keys whose checkout is gone. Tests set `CREWKIT_BACKUPS` to a temporary folder.
 
 
+## Status
+
+Experimental (v0.1.0). Feature freeze: changes are driven by problems found in real use and benchmarks. Tested on Windows only; see the open issues for what is not yet validated.
+
 ## Quick start
 
-Clone this repository, open it in Codex or Claude Code and say: "Analyze this framework and configure it for my project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
+```
+git clone https://github.com/denblackson/crewkit.git
+```
+
+Open it in Codex or Claude Code and say: "Analyze this framework and configure it for my project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
 
 ## License
 
