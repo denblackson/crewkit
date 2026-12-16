@@ -54,6 +54,8 @@ A project that needs its own skills, role notes or engineering notes keeps them 
 
 ## Doctor
 
+
+The last line, `readiness:`, is deterministic: BLOCKED with any FAIL; READY WITH LIMITATIONS with any warning not marked `(expected)` or `(advice)`; otherwise READY. `(expected)` is a normal fresh-install state (managed files not committed yet), `(advice)` is a recommendation (no `eol=lf` rule). Both stay visible. `--json` adds `readiness` and `notes`.
 `doctor` is a read-only, deterministic health check of the framework, the project lock, skills, agents, provider adapters, git tracking policy, graph, claims, worktrees and plugin conflicts. It takes about a second and starts no agents. `--deep` adds optional integrations (local MCP servers) and render determinism and linked-worktree checks. `--json` prints the structured report (id, component, required, status, evidence, expected, actual, remediation, plus summary counts). Each check is PASS, WARN, FAIL or SKIP; only FAIL on required infrastructure gives a non-zero exit code, and optional integrations never do. Doctor never repairs anything: it prints remediation commands for you to run. Checks that cannot run are SKIP, never PASS.
 
 Revision semantics: the lock records the installed framework revision. LK01 ties files to the lock, and LK06 ties the lock to that revision by rendering the installed revision from `git archive` and comparing every hash (skipped, never passed, when the revision is unrecorded or was dirty). FW05 separately reports whether the framework has newer commits than the installed revision and whether they change generated files. Optional integrations (graph, MCP, project tools) can only report PASS, WARN or SKIP; policy violations stay FAIL in required checks.

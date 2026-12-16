@@ -247,6 +247,34 @@ class Discovery(unittest.TestCase):
         for need in ('00 - First Mate','CHAT_SETUP_GUIDE.md','primary engineering partner','never invoke them by hand','none are created for you'):self.assertIn(need,setup)
         self.assertIn('## 00 - First Mate',guide);self.assertIn('00 - First Mate',start);self.assertIn('never to a temporary or scratch folder',start)
         self.assertIn('Never use a temporary',setup)
+class Readiness(unittest.TestCase):
+    """#11: one deterministic readiness result from the doctor rows."""
+    def row(self,status,kind=None):return dict(status=status,kind=kind)
+    def test_rules(self):
+        sys.path.insert(0,str(F/'scripts'));import infra
+        r=infra.readiness
+        self.assertEqual(r([self.row('PASS'),self.row('SKIP')]),'READY')
+        self.assertEqual(r([self.row('WARN','expected'),self.row('WARN','advice')]),'READY')
+        self.assertEqual(r([self.row('WARN','expected'),self.row('WARN')]),'READY WITH LIMITATIONS')
+        self.assertEqual(r([self.row('WARN','advice'),self.row('FAIL')]),'BLOCKED')
+        self.assertEqual(r([]),'READY')
+    def setUp(self):
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.p=Path(t.name)/'proj'
+        subprocess.run(['git','init','-q',self.p],check=True)
+        for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,self.p],check=True,capture_output=True)
+    def doctor(self):
+        r=subprocess.run([sys.executable,A,'doctor',self.p,'--json'],text=True,capture_output=True);return json.loads(r.stdout)
+    def test_fresh_install_is_ready_and_notes_stay_visible(self):
+        d=self.doctor();self.assertEqual(d['readiness'],'READY')
+        self.assertEqual(d['notes']['expected'],['GT03']);self.assertEqual(d['notes']['advice'],['GT04'])
+        text=subprocess.run([sys.executable,A,'doctor',self.p],text=True,capture_output=True).stdout
+        self.assertIn('(expected)',text);self.assertIn('(advice)',text);self.assertIn('readiness: READY; expected: GT03; advice: GT04',text)
+    def test_partially_tracked_files_are_a_limitation(self):
+        subprocess.run(['git','-C',str(self.p),'add','AGENTS.md'],check=True,capture_output=True)
+        d=self.doctor();self.assertEqual(d['readiness'],'READY WITH LIMITATIONS');self.assertEqual(d['notes']['expected'],[])
+    def test_integrity_failure_blocks(self):
+        (self.p/'AGENTS.md').write_text('edited by hand\n')
+        d=self.doctor();self.assertEqual(d['readiness'],'BLOCKED')
 class Maintenance(unittest.TestCase):
     def tmp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);return Path(t.name)

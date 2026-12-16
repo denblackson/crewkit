@@ -14,11 +14,16 @@ MACHINE_PATH=re.compile(rb'[A-Za-z]:[\\/]+Users[\\/]|/c/Users/|/home/[a-z][\w.-]
 def check_id_error(i):return f'{i}: an optional check may report PASS, WARN or SKIP only; a FAIL belongs in a separate required check'
 class Report:
     def __init__(s):s.rows=[]
-    def add(s,id,component,status,evidence='',expected='',actual='',fix='',required=True):
+    def add(s,id,component,status,evidence='',expected='',actual='',fix='',required=True,kind=None):
         if not required and status==FAIL:raise ValueError(check_id_error(id))
-        s.rows.append(dict(id=id,component=component,required=required,status=status,evidence=evidence,expected=expected,actual=actual,remediation=fix))
+        s.rows.append(dict(id=id,component=component,required=required,status=status,evidence=evidence,expected=expected,actual=actual,remediation=fix,kind=kind))
     def summary(s):return {k:sum(r['status']==k for r in s.rows) for k in (PASS,WARN,FAIL,SKIP)}
 
+def readiness(rows):
+    """Deterministic result from the doctor rows. FAIL blocks. A WARN is a limitation unless its row is
+    marked kind 'expected' (normal state of a fresh install) or 'advice' (recommendation); SKIP never counts."""
+    if any(x['status']==FAIL for x in rows):return 'BLOCKED'
+    return 'READY WITH LIMITATIONS' if any(x['status']==WARN and not x.get('kind') for x in rows) else 'READY'
 def git(p,*a):
     r=subprocess.run(['git','--no-optional-locks','-C',str(p),*a],capture_output=True,text=True)
     return r.returncode,r.stdout.strip()
@@ -186,10 +191,10 @@ def check_git(r,p,lock,profile):
     ig=subprocess.run(['git','-C',str(p),'check-ignore','--no-index','--stdin'],input=('\n'.join(files)+'\n').encode(),capture_output=True).stdout.decode().split()
     tr=set(git(p,'ls-files')[1].splitlines())
     untracked=[k for k in files if k not in tr]
-    r.add('GT03','git',FAIL if ig else (WARN if untracked else PASS),'; '.join(x for x in (f'ignored managed files: {short(ig)}' if ig else '',f'untracked managed files: {len(untracked)}' if untracked else '') if x) if ig or untracked else 'all managed files are tracked and not ignored','shared AI config tracked, never ignored',f'{len(ig)} ignored, {len(untracked)} untracked','Remove the ignore rule for shared files; commit them in a PR.' )
+    r.add('GT03','git',FAIL if ig else (WARN if untracked else PASS),'; '.join(x for x in (f'ignored managed files: {short(ig)}' if ig else '',f'untracked managed files: {len(untracked)}' if untracked else '') if x) if ig or untracked else 'all managed files are tracked and not ignored','shared AI config tracked, never ignored',f'{len(ig)} ignored, {len(untracked)} untracked','Remove the ignore rule for shared files; commit them in a PR.' ,kind='expected' if untracked and not ig and len(untracked)==len(files) else None)
     rc,out=git(p,'check-attr','eol','--','AGENTS.md')
     ok=out.endswith('eol: lf')
-    r.add('GT04','git',PASS if ok else WARN,'AGENTS.md has eol=lf' if ok else 'no eol=lf attribute for AI files','eol=lf on hash-locked files','missing','Append core/templates/gitattributes.snippet to .gitattributes.')
+    r.add('GT04','git',PASS if ok else WARN,'AGENTS.md has eol=lf' if ok else 'no eol=lf attribute for AI files','eol=lf on hash-locked files','missing','Append core/templates/gitattributes.snippet to .gitattributes.',kind='advice')
     hits=[]
     for k in files:
         if k.startswith('.ai/web/'):continue
@@ -383,11 +388,14 @@ def main(p,project,deep,as_json):
 def emit(r,p,deep,as_json,lock):
     s=r.summary()
     fw=lock.get('framework',{})
-    out=dict(project=lock.get('project'),mode='deep' if deep else 'fast',framework=dict(version=lock.get('version'),revision=fw.get('revision'),dirty=fw.get('dirty')),summary=s,checks=r.rows)
+    ready=readiness(r.rows)
+    notes={k:[x['id'] for x in r.rows if x['status']==WARN and x.get('kind')==k] for k in ('expected','advice')}
+    out=dict(project=lock.get('project'),mode='deep' if deep else 'fast',framework=dict(version=lock.get('version'),revision=fw.get('revision'),dirty=fw.get('dirty')),summary=s,readiness=ready,notes=notes,checks=r.rows)
     if as_json:print(json.dumps(out,indent=2));return 1 if s[FAIL] else 0
     for x in r.rows:
-        mark=x['status']+('' if x['required'] else ' (optional)')
+        mark=x['status']+('' if x['required'] else ' (optional)')+(f" ({x['kind']})" if x.get('kind') and x['status']==WARN else '')
         print(f"[{mark}] {x['id']} {x['component']}: {x['evidence']}")
         if x['status'] in (WARN,FAIL) and x['remediation']:print('       fix:',x['remediation'])
     print(f"doctor {'FAILED' if s[FAIL] else 'OK'} {out['mode']}: PASS {s[PASS]} WARN {s[WARN]} FAIL {s[FAIL]} SKIP {s[SKIP]}, framework {(fw.get('revision') or 'unrecorded')[:12]}{' (dirty)' if fw.get('dirty') else ''}")
+    print(f"readiness: {ready}"+''.join(f"; {k}: {', '.join(v)}" for k,v in notes.items() if v))
     return 1 if s[FAIL] else 0
