@@ -94,3 +94,7 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 ## Quick start
 
 Clone this repository, open it in Codex or Claude Code and say: "Analyze this framework and configure it for my project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
+
+## License
+
+CrewKit is released under the [MIT License](LICENSE), Copyright (c) 2026 Denys Chornyi. Bundled third-party skills keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the license files under `sources/`.
