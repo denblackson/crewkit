@@ -1,4 +1,4 @@
-# CrewKit 0.1.0
+# CrewKit 0.1.1
 
 **Your AI crew. Your engineering workflow.**
 
@@ -95,7 +95,7 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 
 ## Status
 
-Experimental (v0.1.0). Feature freeze: changes are driven by problems found in real use and benchmarks. Tested on Windows only; see the open issues for what is not yet validated.
+Experimental (v0.1.1). Feature freeze: changes are driven by problems found in real use and benchmarks. Tested on Windows only; see the open issues for what is not yet validated.
 
 ## Quick start
 
