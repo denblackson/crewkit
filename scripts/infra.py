@@ -109,7 +109,7 @@ def check_skills(r,p,profile,gov,reg):
             m=meta(text)
             if m.get('name')!=n or not m.get('description'):invalid.append(f'{base}/{n}')
     miss_req=[n for n in required if n in bad]
-    r.add('SK01','skills',FAIL if miss_req else PASS,'missing CrewKit skills: '+short(miss_req) if miss_req else f'{len(required)} CrewKit skills present for {"/".join(profile["_providers"])}','all AEF skills in both provider directories',f'{len(miss_req)} missing','Run sync to regenerate the provider skill directories.')
+    r.add('SK01','skills',FAIL if miss_req else PASS,'missing CrewKit skills: '+short(miss_req) if miss_req else f'{len(required)} CrewKit skills present for {"/".join(profile["_providers"])}','all CrewKit skills in the configured provider directories',f'{len(miss_req)} missing','Run sync to regenerate the provider skill directories.')
     miss_proj=[n for n in bad if n not in required]
     r.add('SK02','skills',FAIL if miss_proj else PASS,'missing project skills: '+short(miss_proj) if miss_proj else f'{len(names)-len(required)} project skills present','project.json skills installed',f'{len(miss_proj)} missing','Run sync, or remove the skill from the project profile.')
     r.add('SK03','skills',FAIL if invalid else PASS,'invalid skill metadata: '+short(invalid) if invalid else 'frontmatter name and description valid','name equals directory and description is non-empty',f'{len(invalid)} invalid','Fix the SKILL.md frontmatter in the canonical source and sync.')
