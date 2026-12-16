@@ -54,7 +54,7 @@ class Doctor(unittest.TestCase):
     def test_baseline(self):
         d=self.doc()
         self.assertEqual(d['rc'],0,self.fails(d));self.assertEqual(d['summary']['FAIL'],0)
-        for c in d['checks']:self.assertEqual(set(c),{'id','component','required','status','evidence','expected','actual','remediation'})
+        for c in d['checks']:self.assertEqual(set(c),{'id','component','required','status','evidence','expected','actual','remediation','kind'})
         self.assertEqual(self.st(d,'LK06'),'PASS');self.assertEqual(self.st(d,'FW05'),'PASS')
     def test_missing_required_skill(self):
         shutil.rmtree(self.p/'.agents/skills/crewkit-design')
