@@ -28,20 +28,28 @@ def shared_root():
     return primary
 
 
+# The only source of merge truth: always the real gh. Tests patch this line in their own fixture copy of the script.
+GH = ["gh"]
+
+# Ignored directories that a build recreates. Any other ignored file is local data Git cannot restore.
+REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "TestResults", ".vs"}
+
+
 def pr_info(root, pr):
-    """Merged-state of the recorded PR. CREWKIT_GH points at a stub script in tests."""
-    cmd = [sys.executable, os.environ["CREWKIT_GH"]] if os.environ.get("CREWKIT_GH") else ["gh"]
-    return json.loads(subprocess.check_output([*cmd, "pr", "view", str(pr), "--json", "state,headRefName,headRefOid"],
+    """State of the recorded PR as GitHub reports it."""
+    return json.loads(subprocess.check_output([*GH, "pr", "view", str(pr), "--json", "state,headRefName,headRefOid"],
                                               cwd=root, timeout=15, text=True))
 
 
-def plan_cleanup(root, record):
-    """Return (problems, actions) for removing a finished task. Nothing is changed here."""
-    problems, actions = [], []
+def plan_cleanup(root, record, discard_ignored=False):
+    """Return (problems, actions, ignored) for removing a finished task. Nothing is changed here.
+
+    ignored lists the Git-ignored local files in the worktree that removing it would delete."""
+    problems, actions, ignored = [], [], []
     pr = record["pr"]
     info = pr_info(root, pr) if pr else {}
     if info.get("state") != "MERGED" or info.get("headRefName") != record["branch"]:
-        return ["The recorded PR is not confirmed merged for this branch"], actions
+        return ["The recorded PR is not confirmed merged for this branch"], actions, ignored
     if record["status"] != "COMPLETED":
         problems.append("Status is not COMPLETED")
     wt = Path(record["worktree"])
@@ -50,13 +58,20 @@ def plan_cleanup(root, record):
         if wt.resolve() not in registered:
             problems.append("Worktree path is not a registered worktree")
         else:
-            status = subprocess.check_output(["git", "-C", str(wt), "status", "--porcelain"], text=True).splitlines()
+            status = subprocess.check_output(["git", "-c", "core.quotePath=false", "-C", str(wt), "status", "--porcelain", "--ignored"],
+                                             text=True, encoding="utf-8").splitlines()
             stubs = {"AGENTS.md", "CLAUDE.md"}
+            ignored = [x[3:] for x in status if x.startswith("!! ")
+                       and not REGENERABLE.intersection(Path(x[3:].rstrip("/")).parts)]
+            status = [x for x in status if not x.startswith("!! ")]
             unique = [x for x in status if not (x.startswith("?? ") and x[3:] in stubs
                       and (wt / x[3:]).read_text(encoding="utf-8", errors="replace").startswith("Read and follow"))]
             if unique:
                 problems.append("Worktree has uncommitted or untracked work")
-            else:
+            if ignored and not discard_ignored:
+                problems.append("Worktree has ignored local files that Git cannot restore (" + ", ".join(ignored[:8])
+                                + (", ..." if len(ignored) > 8 else "") + "). Save what you need, or after the user authorizes deleting them rerun with --discard-ignored")
+            if not unique and (not ignored or discard_ignored):
                 actions += [["unlink", str(wt / x[3:])] for x in status]
                 actions.append(["git", "worktree", "remove", str(wt)])
     tip = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/" + record["branch"]], cwd=root, capture_output=True, text=True).stdout.strip()
@@ -65,7 +80,7 @@ def plan_cleanup(root, record):
             problems.append("Local branch has commits that are not in the merged PR")
         else:
             actions.append(["git", "branch", "-d", record["branch"]])
-    return problems, actions
+    return problems, actions, ignored
 
 
 @contextlib.contextmanager
@@ -140,6 +155,7 @@ def main():
         if action == "cleanup":
             p.add_argument("--apply", action="store_true", help="Without it only the plan is printed")
             p.add_argument("--force-branch", action="store_true", help="Authorized force delete, only after the plan verified the tip equals the merged PR head")
+            p.add_argument("--discard-ignored", action="store_true", help="Authorized: also delete the worktree's Git-ignored local files (settings, packets, secrets) listed in the plan")
     args = parser.parse_args()
     if args.cmd != "list" and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
         raise ValueError("Use a lowercase session slug")
@@ -204,8 +220,9 @@ def main():
                         raise ValueError("Merge the recorded PR or obtain explicit human release")
                 del records[str(args.issue)]
             elif args.cmd == "cleanup":
-                problems, actions = plan_cleanup(root, record)
-                print(json.dumps(dict(issue=args.issue, problems=problems, actions=actions, release_claim=not problems), indent=2))
+                problems, actions, ignored = plan_cleanup(root, record, args.discard_ignored)
+                print(json.dumps(dict(issue=args.issue, problems=problems, actions=actions, ignored_files=ignored,
+                                      discard_ignored=args.discard_ignored, release_claim=not problems), indent=2))
                 if problems:
                     raise ValueError("Cleanup refused: " + "; ".join(problems))
                 if not args.apply:

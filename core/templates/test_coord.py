@@ -25,7 +25,15 @@ class RegistryTest(unittest.TestCase):
         self.script = self.root / ".ai/scripts/coord.py"
         self.script.parent.mkdir(parents=True)
         (self.root / ".ai/project.json").write_text(json.dumps({"base":"origin/develop"}))
-        shutil.copyfile(Path(__file__).with_name("coord.py"), self.script)
+        # The production script always runs gh. The fixture copy gets a stub in that one line, so tests stay deterministic
+        # without a switch in the shipped file.
+        self.reply = self.base / "gh-reply.json"
+        stub = self.base / "gh.py"
+        stub.write_text("import pathlib,sys;print(pathlib.Path(sys.argv[1]).read_text())")
+        source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count('GH = ["gh"]\n'), 1)
+        self.script.write_text(source.replace('GH = ["gh"]\n', f"GH = {[sys.executable, str(stub), str(self.reply)]!r}\n"), encoding="utf-8")
+        (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\n")
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
@@ -104,11 +112,7 @@ class RegistryTest(unittest.TestCase):
         if dirty:
             (wt / "scratch.txt").write_text("unique")
         tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
-        stub = self.base / "gh.py"
-        stub.write_text("import json,os;print(os.environ['CREWKIT_GH_REPLY'])")
-        os.environ["CREWKIT_GH"] = str(stub)
-        os.environ["CREWKIT_GH_REPLY"] = json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip))
-        self.addCleanup(lambda: (os.environ.pop("CREWKIT_GH", None), os.environ.pop("CREWKIT_GH_REPLY", None)))
+        self.reply.write_text(json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip)))
         self.assertEqual(self.command("update", agent, str(issue), "--pr", "9", "--status", status).returncode, 0)
         return wt, record
 
@@ -155,9 +159,43 @@ class RegistryTest(unittest.TestCase):
 
     def test_cleanup_refuses_branch_with_commits_missing_from_the_pr(self):
         wt, record = self.finish("codex", 6, "d6")
-        os.environ["CREWKIT_GH_REPLY"] = json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40))
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40)))
         self.assertNotEqual(self.command("cleanup", "codex", "6", "--apply").returncode, 0)
         self.assertTrue(wt.exists() and record["branch"] in self.branches())
+
+    def test_cleanup_protects_ignored_local_files(self):
+        wt, record = self.finish("codex", 10, "d10")
+        (wt / "obj").mkdir()
+        (wt / "obj/build.dll").write_text("regenerable")
+        (wt / "settings.local").write_text("machine-local data")
+        plan = self.command("cleanup", "codex", "10", "--apply")
+        self.assertNotEqual(plan.returncode, 0)
+        self.assertIn("settings.local", plan.stdout)
+        self.assertNotIn("obj", json.loads(plan.stdout)["ignored_files"])      # build output is not a reason to refuse
+        self.assertIn("--discard-ignored", plan.stderr)
+        self.assertTrue((wt / "settings.local").exists() and record["branch"] in self.branches())
+        self.assertIn("10", json.loads(self.command("list").stdout))
+        done = self.command("cleanup", "codex", "10", "--apply", "--discard-ignored")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(wt.exists())
+        self.assertNotIn("10", json.loads(self.command("list").stdout))
+
+    def test_cleanup_ignores_only_regenerable_build_output(self):
+        wt, record = self.finish("codex", 11, "d11")
+        for name in ("obj", "bin", "node_modules"):
+            (wt / name).mkdir()
+            (wt / name / "x").write_text("x")
+        (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\nnode_modules/\n")
+        plan = self.command("cleanup", "codex", "11")
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertEqual(json.loads(plan.stdout)["ignored_files"], [])
+
+    def test_the_shipped_script_has_no_gh_override(self):
+        source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
+        self.assertIn('GH = ["gh"]', source)
+        self.assertNotIn("os.environ", source)
+        self.assertNotIn("getenv", source)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
