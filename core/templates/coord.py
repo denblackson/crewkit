@@ -28,20 +28,98 @@ def shared_root():
     return primary
 
 
+# The only source of merge truth: the gh found on PATH, asked about the repository named in the tracked project.json.
+# Tests patch this line in their own fixture copy of the script. The user's gh login and config are trusted, and so is the
+# gh on PATH: a replaced binary or an edited script is outside what a script can defend against; policy and review are
+# the control there.
+GH = ["gh"]
+
+# Ignored directories that a build recreates, unless they hold something that looks like a secret. This is a best-effort
+# name check, not a scan: look at `git status --ignored` yourself before authorizing a deletion.
+REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "testresults"}
+# Names that are secrets whatever their extension.
+SECRET_STRONG = re.compile(r"^(\.env(rc|\..+)?|\.npmrc|\.netrc|\.pgpass|\.htpasswd|\.pypirc|id_(rsa|dsa|ecdsa|ed25519).*|"
+                           r".+\.(pem|key|pfx|p12|p8|jks|keystore|kdbx|ppk|gpg|tfvars|tfstate|env|local)|appsettings\..+\.json)$", re.I)
+# Names that only suggest a secret, and files inside a directory that is named like one.
+SECRET_WORD = re.compile(r".*(secret|credential|token|passw).*", re.I)
+SECRET_PLACE = re.compile(r"^(secrets?|credentials?|private|keys?)$", re.I)
+SECRET_DIR = re.compile(r"^\.(ssh|aws|gnupg)$", re.I)
+TEMPLATE_NAME = re.compile(r"\.(example|sample|template)$", re.I)
+# Not reported for the weaker hints: compiled output, framework files, and the source or documentation that packages
+# ship inside node_modules. A hand-written credentials.xml in bin or dist is not covered by this.
+COMPILED = re.compile(r".+\.(dll|pdb|pyc|wasm|node|exe|so)$", re.I)
+PACKAGE_SOURCE = re.compile(r".+\.(xml|js|mjs|cjs|jsx|ts|tsx|mts|cts|map|md)$", re.I)
+
+
+def profile(root):
+    path = root / ".ai/project.json"
+    return json.loads(path.read_bytes()) if path.exists() else {}
+
+
 def pr_info(root, pr):
-    """Merged-state of the recorded PR. CREWKIT_GH points at a stub script in tests."""
-    cmd = [sys.executable, os.environ["CREWKIT_GH"]] if os.environ.get("CREWKIT_GH") else ["gh"]
-    return json.loads(subprocess.check_output([*cmd, "pr", "view", str(pr), "--json", "state,headRefName,headRefOid"],
-                                              cwd=root, timeout=15, text=True))
+    """State of the recorded PR as GitHub reports it, for the repository and base branch named in project.json."""
+    config = profile(root)
+    repo = config.get("repository")
+    base = str(config.get("base") or "").removeprefix("origin/")
+    if not repo or not base:
+        raise ValueError("project.json must name the repository and the base branch before a merge can be verified")
+    command = [*GH, "pr", "view", str(pr), "-R", repo, "--json", "state,headRefName,headRefOid,baseRefName"]
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
+    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, env=env))
+    if info.get("baseRefName") != base:
+        info["state"] = "NOT-INTO-" + base
+    return info
 
 
-def plan_cleanup(root, record):
-    """Return (problems, actions) for removing a finished task. Nothing is changed here."""
-    problems, actions = [], []
+def local_files(wt, entries):
+    """Ignored entries that are not plain build output. A build directory counts as disposable only when nothing in
+    it looks like a secret or a local setting. A file that is byte-identical to a tracked file of the same name is a
+    build copy (appsettings.Development.json in bin); a different file of that name is not."""
+    tracked = {}
+    for name in subprocess.check_output(["git", "-C", str(wt), "ls-files", "-z"], text=True, encoding="utf-8").split("\0"):
+        if name:
+            tracked.setdefault(Path(name).name.casefold(), []).append(wt / name)
+    found = []
+
+    def unreadable(error):
+        found.append((error.filename or "an unreadable path") + " (unreadable)")
+
+    def build_copy(path):
+        try:
+            data = path.read_bytes() if path.stat().st_size <= 1_000_000 else None
+            return data is not None and any(o.is_file() and o.read_bytes() == data for o in tracked.get(path.name.casefold(), []))
+        except OSError:
+            return False
+
+    for entry in entries:
+        name = entry.rstrip("/")
+        if not (entry.endswith("/") and Path(name).name.casefold() in REGENERABLE):
+            found.append(entry)
+            continue
+        for folder, dirs, files in os.walk(wt / name, onerror=unreadable):
+            found += [(Path(folder) / d).relative_to(wt).as_posix() + "/" for d in dirs if SECRET_DIR.match(d)]
+            for f in files:
+                if TEMPLATE_NAME.search(f):
+                    continue
+                relative = (Path(folder) / f).relative_to(wt)
+                parts = [p.casefold() for p in relative.parts]
+                harmless = (COMPILED.match(f) or f.startswith(("Microsoft.", "System."))
+                            or ("node_modules" in parts and PACKAGE_SOURCE.match(f)))
+                hinted = SECRET_WORD.match(f) or any(SECRET_PLACE.match(p) for p in relative.parts[:-1])
+                if (SECRET_STRONG.match(f) or (hinted and not harmless)) and not build_copy(Path(folder) / f):
+                    found.append(relative.as_posix())
+    return found
+
+
+def plan_cleanup(root, record, discard_ignored=False):
+    """Return (problems, actions, ignored) for removing a finished task. Nothing is changed here.
+
+    ignored lists the Git-ignored local files in the worktree that removing it would delete."""
+    problems, actions, ignored = [], [], []
     pr = record["pr"]
     info = pr_info(root, pr) if pr else {}
     if info.get("state") != "MERGED" or info.get("headRefName") != record["branch"]:
-        return ["The recorded PR is not confirmed merged for this branch"], actions
+        return ["The recorded PR is not confirmed merged for this branch"], actions, ignored
     if record["status"] != "COMPLETED":
         problems.append("Status is not COMPLETED")
     wt = Path(record["worktree"])
@@ -50,13 +128,25 @@ def plan_cleanup(root, record):
         if wt.resolve() not in registered:
             problems.append("Worktree path is not a registered worktree")
         else:
-            status = subprocess.check_output(["git", "-C", str(wt), "status", "--porcelain"], text=True).splitlines()
+            raw = subprocess.check_output(["git", "-C", str(wt), "status", "--porcelain=v1", "-z", "--ignored"], text=True, encoding="utf-8").split("\0")
+            status, i = [], 0
+            while i < len(raw):
+                if raw[i]:
+                    status.append(raw[i])
+                    i += 2 if set(raw[i][:2]) & set("RC") else 1   # a rename or copy carries its source path as the next field
+                else:
+                    i += 1
             stubs = {"AGENTS.md", "CLAUDE.md"}
+            ignored = local_files(wt, [x[3:] for x in status if x.startswith("!! ")])
+            status = [x for x in status if not x.startswith("!! ")]
             unique = [x for x in status if not (x.startswith("?? ") and x[3:] in stubs
                       and (wt / x[3:]).read_text(encoding="utf-8", errors="replace").startswith("Read and follow"))]
             if unique:
                 problems.append("Worktree has uncommitted or untracked work")
-            else:
+            if ignored and not discard_ignored:
+                problems.append("Worktree has ignored local files that Git cannot restore (" + ", ".join(ignored[:8])
+                                + (", ..." if len(ignored) > 8 else "") + "). Save what you need, or after the user authorizes deleting them rerun with --discard-ignored")
+            if not unique and (not ignored or discard_ignored):
                 actions += [["unlink", str(wt / x[3:])] for x in status]
                 actions.append(["git", "worktree", "remove", str(wt)])
     tip = subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/" + record["branch"]], cwd=root, capture_output=True, text=True).stdout.strip()
@@ -65,7 +155,7 @@ def plan_cleanup(root, record):
             problems.append("Local branch has commits that are not in the merged PR")
         else:
             actions.append(["git", "branch", "-d", record["branch"]])
-    return problems, actions
+    return problems, actions, ignored
 
 
 @contextlib.contextmanager
@@ -140,6 +230,7 @@ def main():
         if action == "cleanup":
             p.add_argument("--apply", action="store_true", help="Without it only the plan is printed")
             p.add_argument("--force-branch", action="store_true", help="Authorized force delete, only after the plan verified the tip equals the merged PR head")
+            p.add_argument("--discard-ignored", action="store_true", help="Authorized: also delete the worktree's Git-ignored local files (settings, packets, secrets) listed in the plan")
     args = parser.parse_args()
     if args.cmd != "list" and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
         raise ValueError("Use a lowercase session slug")
@@ -204,8 +295,9 @@ def main():
                         raise ValueError("Merge the recorded PR or obtain explicit human release")
                 del records[str(args.issue)]
             elif args.cmd == "cleanup":
-                problems, actions = plan_cleanup(root, record)
-                print(json.dumps(dict(issue=args.issue, problems=problems, actions=actions, release_claim=not problems), indent=2))
+                problems, actions, ignored = plan_cleanup(root, record, args.discard_ignored)
+                print(json.dumps(dict(issue=args.issue, problems=problems, actions=actions, ignored_files=ignored,
+                                      discard_ignored=args.discard_ignored, release_claim=not problems), indent=2))
                 if problems:
                     raise ValueError("Cleanup refused: " + "; ".join(problems))
                 if not args.apply:

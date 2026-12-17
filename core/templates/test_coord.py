@@ -24,8 +24,16 @@ class RegistryTest(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
         self.script = self.root / ".ai/scripts/coord.py"
         self.script.parent.mkdir(parents=True)
-        (self.root / ".ai/project.json").write_text(json.dumps({"base":"origin/develop"}))
-        shutil.copyfile(Path(__file__).with_name("coord.py"), self.script)
+        (self.root / ".ai/project.json").write_text(json.dumps({"base":"origin/develop","repository":"owner/repo"}))
+        # The production script always runs gh. The fixture copy gets a stub in that one line, so tests stay deterministic
+        # without a switch in the shipped file.
+        self.reply = self.base / "gh-reply.json"
+        stub = self.base / "gh.py"
+        stub.write_text("import pathlib,sys;print(pathlib.Path(sys.argv[1]).read_text())")
+        source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
+        self.assertEqual(source.count('GH = ["gh"]\n'), 1)
+        self.script.write_text(source.replace('GH = ["gh"]\n', f"GH = {[sys.executable, str(stub), str(self.reply)]!r}\n"), encoding="utf-8")
+        (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\n")
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
@@ -104,11 +112,7 @@ class RegistryTest(unittest.TestCase):
         if dirty:
             (wt / "scratch.txt").write_text("unique")
         tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
-        stub = self.base / "gh.py"
-        stub.write_text("import json,os;print(os.environ['CREWKIT_GH_REPLY'])")
-        os.environ["CREWKIT_GH"] = str(stub)
-        os.environ["CREWKIT_GH_REPLY"] = json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip))
-        self.addCleanup(lambda: (os.environ.pop("CREWKIT_GH", None), os.environ.pop("CREWKIT_GH_REPLY", None)))
+        self.reply.write_text(json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip, baseRefName="develop")))
         self.assertEqual(self.command("update", agent, str(issue), "--pr", "9", "--status", status).returncode, 0)
         return wt, record
 
@@ -155,9 +159,107 @@ class RegistryTest(unittest.TestCase):
 
     def test_cleanup_refuses_branch_with_commits_missing_from_the_pr(self):
         wt, record = self.finish("codex", 6, "d6")
-        os.environ["CREWKIT_GH_REPLY"] = json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40))
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40, baseRefName="develop")))
         self.assertNotEqual(self.command("cleanup", "codex", "6", "--apply").returncode, 0)
         self.assertTrue(wt.exists() and record["branch"] in self.branches())
+
+    def test_cleanup_protects_ignored_local_files(self):
+        wt, record = self.finish("codex", 10, "d10")
+        (wt / "obj").mkdir()
+        (wt / "obj/build.dll").write_text("regenerable")
+        (wt / "settings.local").write_text("machine-local data")
+        plan = self.command("cleanup", "codex", "10", "--apply")
+        self.assertNotEqual(plan.returncode, 0)
+        self.assertIn("settings.local", plan.stdout)
+        self.assertEqual(json.loads(plan.stdout)["ignored_files"], ["settings.local"])      # build output is not a reason to refuse
+        self.assertIn("--discard-ignored", plan.stderr)
+        self.assertTrue((wt / "settings.local").exists() and record["branch"] in self.branches())
+        self.assertIn("10", json.loads(self.command("list").stdout))
+        done = self.command("cleanup", "codex", "10", "--apply", "--discard-ignored")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(wt.exists())
+        self.assertNotIn("10", json.loads(self.command("list").stdout))
+
+    def test_cleanup_ignores_only_regenerable_build_output(self):
+        wt, record = self.finish("codex", 11, "d11")
+        for name in ("obj", "bin", "node_modules"):
+            (wt / name).mkdir()
+            (wt / name / "x").write_text("x")
+        (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\nnode_modules/\n")
+        plan = self.command("cleanup", "codex", "11")
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertEqual(json.loads(plan.stdout)["ignored_files"], [])
+
+    def test_build_directories_do_not_hide_secrets(self):
+        wt, record = self.finish("codex", 12, "d12")
+        (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\ndist/\nnode_modules/\n*.env\n")
+        secrets = ["dist/credentials.env", "node_modules/pkg/.env", "bin/appsettings.Production.json", "obj/deep/key.pem",
+                   "bin/.env.production", "node_modules/pkg/id_rsa", "dist/.env.js", "dist/credentials/token.txt",
+                   "bin/credentials.xml", "bin/secrets/prod.conf", "dist/secrets.ts", "node_modules/pkg/secrets/prod.json"]
+        for name in secrets + ["node_modules/.ssh/known", "bin/Release/Api.dll", "__pycache__/tokenize.cpython-312.pyc",
+                               "bin/Microsoft.Extensions.Configuration.UserSecrets.dll", "node_modules/pkg/.env.example",
+                               "node_modules/pkg/lib/secret-helper.js", "node_modules/aws/lib/credentials/index.js"]:
+            (wt / name).parent.mkdir(parents=True, exist_ok=True)
+            (wt / name).write_text("x")
+        (wt / "src/bin").mkdir(parents=True)
+        (wt / "src/bin/app.local").write_text("local")
+        (wt / "my notes.local").write_text("spaces")
+        plan = json.loads(self.command("cleanup", "codex", "12").stdout)
+        self.assertEqual(sorted(plan["ignored_files"]), sorted(secrets + [
+            "node_modules/.ssh/", "src/", "my notes.local"]))   # git collapses a directory that holds only ignored files
+        self.assertTrue(plan["problems"])
+
+    def test_a_build_copy_of_a_tracked_file_is_not_a_secret(self):
+        wt, record = self.finish("codex", 14, "d14")
+        (self.root / ".git/info/exclude").write_text("bin/\n")
+        (wt / "appsettings.Development.json").write_text("{}")
+        subprocess.run(["git", "-C", str(wt), "add", "appsettings.Development.json"], check=True)
+        subprocess.run(["git", "-C", str(wt), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "settings"], check=True)
+        tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid=tip, baseRefName="develop")))
+        (wt / "bin").mkdir()
+        (wt / "bin/appsettings.Development.json").write_text("{}")
+        plan = self.command("cleanup", "codex", "14")
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertEqual(json.loads(plan.stdout)["ignored_files"], [])
+
+    def test_a_different_file_with_a_tracked_name_is_reported(self):
+        wt, record = self.finish("codex", 16, "d16")
+        (self.root / ".git/info/exclude").write_text("bin/\n")
+        (wt / "appsettings.Production.json").write_text('{"tracked": true}')
+        subprocess.run(["git", "-C", str(wt), "add", "appsettings.Production.json"], check=True)
+        subprocess.run(["git", "-C", str(wt), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "settings"], check=True)
+        tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid=tip, baseRefName="develop")))
+        (wt / "bin").mkdir()
+        (wt / "bin/appsettings.Production.json").write_text('{"password": "real"}')
+        plan = json.loads(self.command("cleanup", "codex", "16").stdout)
+        self.assertEqual(plan["ignored_files"], ["bin/appsettings.Production.json"])
+
+    def test_merge_verification_needs_repository_and_base(self):
+        wt, record = self.finish("codex", 15, "d15")
+        (self.root / ".ai/project.json").write_text(json.dumps({"base": "origin/develop"}))
+        for command in (("cleanup", "codex", "15"), ("release", "codex", "15")):
+            result = self.command(*command)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("repository and the base branch", result.stderr)
+
+    def test_cleanup_requires_the_project_base_branch(self):
+        wt, record = self.finish("codex", 13, "d13")
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid=subprocess.check_output(
+            ["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip(), baseRefName="scratch")))
+        result = self.command("cleanup", "codex", "13", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(wt.exists() and record["branch"] in self.branches())
+        self.assertNotEqual(self.command("release", "codex", "13").returncode, 0)
+
+    def test_the_shipped_script_has_no_gh_override(self):
+        source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
+        self.assertIn('GH = ["gh"]', source)
+        self.assertNotIn("CREWKIT", source)
+        self.assertNotIn("getenv", source)
+        self.assertEqual(source.count("os.environ"), 1)     # only to remove GH_REPO and GH_HOST before asking gh
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
