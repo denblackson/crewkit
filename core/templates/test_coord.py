@@ -112,7 +112,7 @@ class RegistryTest(unittest.TestCase):
         if dirty:
             (wt / "scratch.txt").write_text("unique")
         tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
-        self.reply.write_text(json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip)))
+        self.reply.write_text(json.dumps(dict(state="MERGED" if merged else "OPEN", headRefName=record["branch"], headRefOid=tip, baseRefName="develop")))
         self.assertEqual(self.command("update", agent, str(issue), "--pr", "9", "--status", status).returncode, 0)
         return wt, record
 
@@ -159,7 +159,7 @@ class RegistryTest(unittest.TestCase):
 
     def test_cleanup_refuses_branch_with_commits_missing_from_the_pr(self):
         wt, record = self.finish("codex", 6, "d6")
-        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40)))
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid="0" * 40, baseRefName="develop")))
         self.assertNotEqual(self.command("cleanup", "codex", "6", "--apply").returncode, 0)
         self.assertTrue(wt.exists() and record["branch"] in self.branches())
 
@@ -171,7 +171,7 @@ class RegistryTest(unittest.TestCase):
         plan = self.command("cleanup", "codex", "10", "--apply")
         self.assertNotEqual(plan.returncode, 0)
         self.assertIn("settings.local", plan.stdout)
-        self.assertNotIn("obj", json.loads(plan.stdout)["ignored_files"])      # build output is not a reason to refuse
+        self.assertEqual(json.loads(plan.stdout)["ignored_files"], ["settings.local"])      # build output is not a reason to refuse
         self.assertIn("--discard-ignored", plan.stderr)
         self.assertTrue((wt / "settings.local").exists() and record["branch"] in self.branches())
         self.assertIn("10", json.loads(self.command("list").stdout))
@@ -190,11 +190,37 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(plan.returncode, 0, plan.stderr)
         self.assertEqual(json.loads(plan.stdout)["ignored_files"], [])
 
+    def test_build_directories_do_not_hide_secrets(self):
+        wt, record = self.finish("codex", 12, "d12")
+        (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\ndist/\nnode_modules/\n*.env\n")
+        for name in ("dist/credentials.env", "node_modules/pkg/.env", "bin/appsettings.Production.json", "obj/deep/key.pem"):
+            (wt / name).parent.mkdir(parents=True, exist_ok=True)
+            (wt / name).write_text("secret")
+        (wt / "node_modules/pkg/.env.example").write_text("template")
+        (wt / "src/bin").mkdir(parents=True)
+        (wt / "src/bin/app.local").write_text("local")
+        (wt / "my notes.local").write_text("spaces")
+        plan = json.loads(self.command("cleanup", "codex", "12").stdout)
+        self.assertEqual(sorted(plan["ignored_files"]), sorted([
+            "dist/credentials.env", "node_modules/pkg/.env", "bin/appsettings.Production.json", "obj/deep/key.pem",
+            "src/", "my notes.local"]))   # git collapses a directory that holds only ignored files
+        self.assertTrue(plan["problems"])
+
+    def test_cleanup_requires_the_project_base_branch(self):
+        wt, record = self.finish("codex", 13, "d13")
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid=subprocess.check_output(
+            ["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip(), baseRefName="scratch")))
+        result = self.command("cleanup", "codex", "13", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(wt.exists() and record["branch"] in self.branches())
+        self.assertNotEqual(self.command("release", "codex", "13").returncode, 0)
+
     def test_the_shipped_script_has_no_gh_override(self):
         source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
         self.assertIn('GH = ["gh"]', source)
-        self.assertNotIn("os.environ", source)
+        self.assertNotIn("CREWKIT", source)
         self.assertNotIn("getenv", source)
+        self.assertEqual(source.count("os.environ"), 1)     # only to remove GH_REPO and GH_HOST before asking gh
 
 
 if __name__ == "__main__":

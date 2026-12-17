@@ -28,17 +28,48 @@ def shared_root():
     return primary
 
 
-# The only source of merge truth: always the real gh. Tests patch this line in their own fixture copy of the script.
+# The only source of merge truth: the gh found on PATH, asked about the repository named in the tracked project.json.
+# Tests patch this line in their own fixture copy of the script. A replaced gh binary or an edited script is outside what
+# a script can defend against; policy and review are the control there.
 GH = ["gh"]
 
-# Ignored directories that a build recreates. Any other ignored file is local data Git cannot restore.
-REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "TestResults", ".vs"}
+# Ignored directories that a build recreates, unless they hold something that looks like a secret.
+REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "TestResults"}
+SECRET_NAME = re.compile(r"^(\.env(\..+)?|.+\.(pem|key|pfx|p12|env|local)|appsettings\..+\.json|.*credential.*|.*secret.*)$", re.I)
+TEMPLATE_NAME = re.compile(r"\.(example|sample|template)$", re.I)
+
+
+def profile(root):
+    path = root / ".ai/project.json"
+    return json.loads(path.read_bytes()) if path.exists() else {}
 
 
 def pr_info(root, pr):
-    """State of the recorded PR as GitHub reports it."""
-    return json.loads(subprocess.check_output([*GH, "pr", "view", str(pr), "--json", "state,headRefName,headRefOid"],
-                                              cwd=root, timeout=15, text=True))
+    """State of the recorded PR as GitHub reports it, for the repository and base branch named in project.json."""
+    config = profile(root)
+    repo = config.get("repository")
+    command = [*GH, "pr", "view", str(pr), *(["-R", repo] if repo else []), "--json", "state,headRefName,headRefOid,baseRefName"]
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
+    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, env=env))
+    base = str(config.get("base") or "").removeprefix("origin/")
+    if base and info.get("baseRefName") != base:
+        info["state"] = "NOT-INTO-" + base
+    return info
+
+
+def local_files(wt, entries):
+    """Ignored entries that are not plain build output: a build directory counts as disposable only when nothing
+    in it is named like a secret or a local setting."""
+    found = []
+    for entry in entries:
+        name = entry.rstrip("/")
+        if not (entry.endswith("/") and Path(name).name in REGENERABLE):
+            found.append(entry)
+            continue
+        for folder, _, files in os.walk(wt / name):
+            found += [str((Path(folder) / f).relative_to(wt).as_posix()) for f in files
+                      if SECRET_NAME.match(f) and not TEMPLATE_NAME.search(f)]
+    return found
 
 
 def plan_cleanup(root, record, discard_ignored=False):
@@ -58,11 +89,16 @@ def plan_cleanup(root, record, discard_ignored=False):
         if wt.resolve() not in registered:
             problems.append("Worktree path is not a registered worktree")
         else:
-            status = subprocess.check_output(["git", "-c", "core.quotePath=false", "-C", str(wt), "status", "--porcelain", "--ignored"],
-                                             text=True, encoding="utf-8").splitlines()
+            raw = subprocess.check_output(["git", "-C", str(wt), "status", "--porcelain=v1", "-z", "--ignored"], text=True, encoding="utf-8").split("\0")
+            status, i = [], 0
+            while i < len(raw):
+                if raw[i]:
+                    status.append(raw[i])
+                    i += 2 if raw[i][0] in "RC" else 1   # a rename or copy carries its source path as the next field
+                else:
+                    i += 1
             stubs = {"AGENTS.md", "CLAUDE.md"}
-            ignored = [x[3:] for x in status if x.startswith("!! ")
-                       and not REGENERABLE.intersection(Path(x[3:].rstrip("/")).parts)]
+            ignored = local_files(wt, [x[3:] for x in status if x.startswith("!! ")])
             status = [x for x in status if not x.startswith("!! ")]
             unique = [x for x in status if not (x.startswith("?? ") and x[3:] in stubs
                       and (wt / x[3:]).read_text(encoding="utf-8", errors="replace").startswith("Read and follow"))]
