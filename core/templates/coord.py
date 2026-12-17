@@ -40,11 +40,15 @@ REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "testresults
 # Names that are secrets whatever their extension.
 SECRET_STRONG = re.compile(r"^(\.env(rc|\..+)?|\.npmrc|\.netrc|\.pgpass|\.htpasswd|\.pypirc|id_(rsa|dsa|ecdsa|ed25519).*|"
                            r".+\.(pem|key|pfx|p12|p8|jks|keystore|kdbx|ppk|gpg|tfvars|tfstate|env|local)|appsettings\..+\.json)$", re.I)
-# Names that only suggest a secret; build artifacts and source files carrying such a word are not reported.
+# Names that only suggest a secret, and files inside a directory that is named like one.
 SECRET_WORD = re.compile(r".*(secret|credential|token|passw).*", re.I)
-BUILD_FILE = re.compile(r".+\.(dll|pdb|xml|js|mjs|cjs|jsx|ts|tsx|mts|cts|map|md|pyc|wasm|node)$", re.I)
+SECRET_PLACE = re.compile(r"^(secrets?|credentials?|private|keys?)$", re.I)
 SECRET_DIR = re.compile(r"^\.(ssh|aws|gnupg)$", re.I)
 TEMPLATE_NAME = re.compile(r"\.(example|sample|template)$", re.I)
+# Not reported for the weaker hints: compiled output, framework files, and the source or documentation that packages
+# ship inside node_modules. A hand-written credentials.xml in bin or dist is not covered by this.
+COMPILED = re.compile(r".+\.(dll|pdb|pyc|wasm|node|exe|so)$", re.I)
+PACKAGE_SOURCE = re.compile(r".+\.(xml|js|mjs|cjs|jsx|ts|tsx|mts|cts|map|md)$", re.I)
 
 
 def profile(root):
@@ -97,8 +101,13 @@ def local_files(wt, entries):
             for f in files:
                 if TEMPLATE_NAME.search(f):
                     continue
-                if (SECRET_STRONG.match(f) or (SECRET_WORD.match(f) and not BUILD_FILE.match(f))) and not build_copy(Path(folder) / f):
-                    found.append((Path(folder) / f).relative_to(wt).as_posix())
+                relative = (Path(folder) / f).relative_to(wt)
+                parts = [p.casefold() for p in relative.parts]
+                harmless = (COMPILED.match(f) or f.startswith(("Microsoft.", "System."))
+                            or ("node_modules" in parts and PACKAGE_SOURCE.match(f)))
+                hinted = SECRET_WORD.match(f) or any(SECRET_PLACE.match(p) for p in relative.parts[:-1])
+                if (SECRET_STRONG.match(f) or (hinted and not harmless)) and not build_copy(Path(folder) / f):
+                    found.append(relative.as_posix())
     return found
 
 

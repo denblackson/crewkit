@@ -194,7 +194,8 @@ class RegistryTest(unittest.TestCase):
         wt, record = self.finish("codex", 12, "d12")
         (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\ndist/\nnode_modules/\n*.env\n")
         secrets = ["dist/credentials.env", "node_modules/pkg/.env", "bin/appsettings.Production.json", "obj/deep/key.pem",
-                   "bin/.env.production", "node_modules/pkg/id_rsa", "dist/.env.js", "dist/credentials/token.txt"]
+                   "bin/.env.production", "node_modules/pkg/id_rsa", "dist/.env.js", "dist/credentials/token.txt",
+                   "bin/credentials.xml", "bin/secrets/prod.conf", "dist/secrets.ts", "node_modules/pkg/secrets/prod.json"]
         for name in secrets + ["node_modules/.ssh/known", "bin/Release/Api.dll", "__pycache__/tokenize.cpython-312.pyc",
                                "bin/Microsoft.Extensions.Configuration.UserSecrets.dll", "node_modules/pkg/.env.example",
                                "node_modules/pkg/lib/secret-helper.js", "node_modules/aws/lib/credentials/index.js"]:
