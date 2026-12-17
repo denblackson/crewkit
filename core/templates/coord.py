@@ -13,7 +13,13 @@ import time
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+    return subprocess.check_output(["git", *args], text=True, encoding="utf-8", timeout=60).strip()
+
+
+def gitc(wt, *args):
+    """git -C wt ..., never raising: (exit code, stripped output). UTF-8 on every platform, bounded in time."""
+    r = subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    return r.returncode, r.stdout.strip()
 
 
 def shared_root():
@@ -130,9 +136,9 @@ def git_state(record):
     state = dict(worktree_exists=wt.exists(), registered=False, branch=None, branch_matches=None, dirty=None)
     if wt.exists() and wt.resolve() in registered_worktrees():
         state["registered"] = True
-        state["branch"] = subprocess.run(["git", "-C", str(wt), "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True, text=True).stdout.strip() or None
+        state["branch"] = gitc(wt, "symbolic-ref", "--short", "-q", "HEAD")[1] or None
         state["branch_matches"] = state["branch"] == record["branch"]
-        state["dirty"] = bool(subprocess.check_output(["git", "-C", str(wt), "--no-optional-locks", "status", "--porcelain"], text=True).strip())
+        state["dirty"] = bool(gitc(wt, "--no-optional-locks", "status", "--porcelain")[1])
     return state
 
 
@@ -143,20 +149,30 @@ def mismatch(record):
                 f"{record['branch']}. Check which is right, then run update OWNER N --sync-branch")
 
 
+def protected(root, branch):
+    """Branches that are never a task branch: the profile base and the usual long-lived names."""
+    base = str(profile(root).get("base") or "").removeprefix("origin/")
+    return branch in {base, "main", "master"} - {""}
+
+
 def activity(wt):
     """(seconds since the newest change, git lock path). Heuristic only: a process that is idle or writes elsewhere is not seen."""
-    gitdir = Path(subprocess.check_output(["git", "-C", str(wt), "rev-parse", "--absolute-git-dir"], text=True).strip())
-    lock = gitdir / "index.lock"
-    changed = subprocess.check_output(["git", "-C", str(wt), "--no-optional-locks", "ls-files", "-m", "-o", "--exclude-standard", "-z"],
-                                      text=True, encoding="utf-8").split("\0")
-    stamps = [(wt / x).stat().st_mtime for x in changed if x and (wt / x).exists()]
-    stamps += [(gitdir / n).stat().st_mtime for n in ("index", "HEAD", "logs/HEAD") if (gitdir / n).exists()]
-    return (time.time() - max(stamps) if stamps else float("inf")), (lock if lock.exists() else None)
+    gitdir = Path(gitc(wt, "rev-parse", "--absolute-git-dir")[1])
+    lock = next(iter(sorted(gitdir.glob("*.lock"))), None)      # index.lock, HEAD.lock and the like
+    changed = gitc(wt, "--no-optional-locks", "ls-files", "-m", "-d", "-o", "--exclude-standard", "-z")[1].split("\0")
+    stamps = []
+    for base, names in ((wt, [x for x in changed if x]), (gitdir, ["index", "HEAD", "logs/HEAD"])):
+        for name in names:
+            try:
+                stamps.append((base / name).stat().st_mtime)
+            except OSError:
+                pass                                           # deleted or replaced while looking
+    return (time.time() - max(stamps) if stamps else float("inf")), lock
 
 
 def audit(directory, **fields):
     """Append-only handoff log, one JSON object per line. The registry record is authoritative; this survives a release."""
-    line = json.dumps(dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), **fields), ensure_ascii=False)
+    line = json.dumps(dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), **fields), ensure_ascii=True)   # one physical line whatever the text
     with (directory / "audit.jsonl").open("a", encoding="utf-8") as f:
         f.write(line + "\n")
         f.flush()
@@ -209,7 +225,7 @@ def plan_cleanup(root, record, discard_ignored=False):
         if tip != info.get("headRefOid"):
             problems.append("Local branch has commits that are not in the merged PR")
         else:
-            actions.append(["git", "branch", "-d", record["branch"]])
+            actions.append(["git", "branch", "-d", "--", record["branch"]])
     return problems, actions, ignored
 
 
@@ -236,6 +252,8 @@ def locked(directory):
 
 
 def scope(root, raw):
+    if not isinstance(raw, str):
+        raise ValueError(f"Expected a literal repository-relative scope: {raw!r}")
     raw = raw.replace("\\", "/").rstrip("/")
     if not raw or any(c in raw for c in '*?[]:<>|"') or any(
         p in ("", ".", "..") or p.endswith((" ", ".")) for p in raw.split("/")
@@ -270,6 +288,8 @@ def save(path, records):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")      # paths and branch names are UTF-8 whatever the console code page
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd", required=True)
     commands.add_parser("list").add_argument("--verify", action="store_true", help="Add what Git reports for each claim (checked-out branch, dirty state)")
@@ -305,14 +325,21 @@ def main():
     directory = root / ".ai/claims"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "active.json"
+    if args.cmd == "list":
+        # No lock: the registry is replaced atomically, so a read is always whole, and git work never holds up other agents.
+        records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if args.verify:
+            def verified(record):
+                try:
+                    return dict(record, git=git_state(record))
+                except (OSError, subprocess.SubprocessError, KeyError) as error:
+                    return dict(record, git=dict(error=str(error)))
+            records = {k: verified(v) for k, v in records.items()}
+        print(json.dumps(records, indent=2, ensure_ascii=False))
+        return
     with locked(directory):
         records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        if args.cmd == "list":
-            if args.verify:
-                records = {k: dict(v, git=git_state(v)) for k, v in records.items()}
-            print(json.dumps(records, indent=2, ensure_ascii=False))
-            return
-        finish, notes = None, []
+        begin, finish, notes = None, None, []
         if args.cmd == "reserve":
             batch = json.loads(Path(args.spec).read_text(encoding="utf-8-sig"))
             if not isinstance(batch, list) or not batch:
@@ -322,7 +349,9 @@ def main():
                 wt = Path(entry["worktree"])
                 if type(n) is not int or n < 1 or str(n) in records:
                     raise ValueError(f"Invalid or reserved issue: {n}")
-                existing = entry.get("existing") is True
+                if not isinstance(entry.get("existing", False), bool):
+                    raise ValueError('"existing" must be true or false')
+                existing = entry.get("existing", False)
                 branch = f"{args.agent.split('-')[0]}/{args.agent}/issue-{n}"
                 if existing:
                     # Adopt a checkout that already exists: nothing is created or moved, and the branch is whatever Git says.
@@ -332,9 +361,9 @@ def main():
                     common = Path(git("-C", str(wt), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
                     if wt == root or wt not in registered_worktrees() or common != Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve():
                         raise ValueError(f"{wt} is not a linked worktree of this repository")
-                    branch = subprocess.run(["git", "-C", str(wt), "symbolic-ref", "--short", "-q", "HEAD"], capture_output=True, text=True).stdout.strip()
-                    if not branch or branch == str(profile(root).get("base") or "").removeprefix("origin/"):
-                        raise ValueError("The existing worktree must be on its own task branch, not detached and not the base branch")
+                    branch = gitc(wt, "symbolic-ref", "--short", "-q", "HEAD")[1]
+                    if not branch or protected(root, branch):
+                        raise ValueError("The existing worktree must be on its own task branch: not detached, not the base branch, not main or master")
                     for r in records.values():
                         if r["branch"] == branch or same_path(r["worktree"], wt) or wt.is_relative_to(Path(r["worktree"]).resolve()) or Path(r["worktree"]).resolve().is_relative_to(wt):
                             raise ValueError(f"Issue #{r['issue']} already claims this worktree or branch")
@@ -371,19 +400,23 @@ def main():
                 wrong = mismatch(record)
                 if wrong:
                     raise ValueError(wrong)
-                if git_state(record)["registered"]:
+                state = git_state(record)
+                if state["worktree_exists"] and not state["registered"]:
+                    raise ValueError(f"{record['worktree']} exists but is not a registered worktree of this repository, so nothing about it can be verified")
+                if state["registered"]:
                     age, lock = activity(Path(record["worktree"]))
                     if lock:
                         raise ValueError(f"{lock} exists: a Git command is running in the worktree. Wait for it, then retry")
-                    if age < args.quiet_seconds:
+                    if age < max(0, args.quiet_seconds):
                         raise ValueError(f"The worktree changed {int(age)} s ago, so the previous owner may still be writing. Stop that session, "
                                          f"wait {args.quiet_seconds} s or rerun with a smaller --quiet-seconds once you are sure it is idle")
-                head = subprocess.run(["git", "-C", record["worktree"], "rev-parse", "-q", "--verify", "HEAD"], capture_output=True, text=True).stdout.strip()
+                head = gitc(record["worktree"], "rev-parse", "-q", "--verify", "HEAD")[1] if state["registered"] else ""
                 fact = {"from": record["agent"], "to": args.to, "issue": record["issue"], "branch": record["branch"],
-                        "worktree": record["worktree"], "head": head, "reason": args.reason}
-                audit(directory, event="transfer-begin", **fact)
+                        "worktree": record["worktree"], "head": head, "reason": args.reason[:500], "verified": state["registered"],
+                        "authorized_by": "flag"}
                 record["agent"] = args.to
-                record.setdefault("transfers", []).append(dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), **{k: fact[k] for k in ("from", "to", "head", "reason")}))
+                record.setdefault("transfers", []).append(dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), **{k: fact[k] for k in ("from", "to", "head", "reason", "verified")}))
+                begin = lambda: audit(directory, event="transfer-begin", **fact)
                 finish = lambda: audit(directory, event="transfer-done", **fact)
             elif args.cmd == "worktree":
                 base = profile(root).get("base")
@@ -429,7 +462,7 @@ def main():
                                 kept = record["branch"]
                                 continue
                             # Squash merge: the tip equals the merged PR head (checked in the plan) and the user authorized it.
-                            cmd = ["git", "branch", "-D", record["branch"]]
+                            cmd = ["git", "branch", "-D", "--", record["branch"]]
                         else:
                             continue
                     subprocess.run(cmd, cwd=root, check=True)
@@ -442,6 +475,8 @@ def main():
                     state = git_state(record)
                     if not state["registered"] or not state["branch"]:
                         raise ValueError("The claim's worktree must exist, be registered and have a branch checked out")
+                    if protected(root, state["branch"]):
+                        raise ValueError(f"{state['branch']} is the base or a long-lived branch, not a task branch")
                     if any(r["branch"] == state["branch"] for r in records.values() if r is not record):
                         raise ValueError(f"{state['branch']} belongs to another claim")
                     record["branch"] = state["branch"]
@@ -459,11 +494,16 @@ def main():
                     for y in b["scopes"]:
                         if overlap(x, y):
                             raise ValueError(f"Scope conflict #{a['issue']} {x} / #{b['issue']} {y}")
+        if begin:
+            begin()     # intent first: a crash before the replace below leaves the old owner in charge
         save(path, records)
         for note in notes:
             print(json.dumps(note))
         if finish:
-            finish()
+            try:
+                finish()
+            except OSError as error:
+                print(f"warning: the transfer is recorded in the registry but the audit log could not be written: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":
