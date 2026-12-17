@@ -194,10 +194,10 @@ class RegistryTest(unittest.TestCase):
         wt, record = self.finish("codex", 12, "d12")
         (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\ndist/\nnode_modules/\n*.env\n")
         secrets = ["dist/credentials.env", "node_modules/pkg/.env", "bin/appsettings.Production.json", "obj/deep/key.pem",
-                   "bin/.env.production", "node_modules/pkg/id_rsa"]
-        for name in secrets + ["dist/credentials/token.txt", "node_modules/.ssh/known", "bin/Release/Api.dll",
+                   "bin/.env.production", "node_modules/pkg/id_rsa", "dist/.env.js", "dist/credentials/token.txt"]
+        for name in secrets + ["node_modules/.ssh/known", "bin/Release/Api.dll", "__pycache__/tokenize.cpython-312.pyc",
                                "bin/Microsoft.Extensions.Configuration.UserSecrets.dll", "node_modules/pkg/.env.example",
-                               "node_modules/pkg/lib/secret-helper.js"]:
+                               "node_modules/pkg/lib/secret-helper.js", "node_modules/aws/lib/credentials/index.js"]:
             (wt / name).parent.mkdir(parents=True, exist_ok=True)
             (wt / name).write_text("x")
         (wt / "src/bin").mkdir(parents=True)
@@ -205,7 +205,7 @@ class RegistryTest(unittest.TestCase):
         (wt / "my notes.local").write_text("spaces")
         plan = json.loads(self.command("cleanup", "codex", "12").stdout)
         self.assertEqual(sorted(plan["ignored_files"]), sorted(secrets + [
-            "dist/credentials/", "dist/credentials/token.txt", "node_modules/.ssh/", "src/", "my notes.local"]))   # git collapses a directory that holds only ignored files
+            "node_modules/.ssh/", "src/", "my notes.local"]))   # git collapses a directory that holds only ignored files
         self.assertTrue(plan["problems"])
 
     def test_a_build_copy_of_a_tracked_file_is_not_a_secret(self):
@@ -222,11 +222,26 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(plan.returncode, 0, plan.stderr)
         self.assertEqual(json.loads(plan.stdout)["ignored_files"], [])
 
+    def test_a_different_file_with_a_tracked_name_is_reported(self):
+        wt, record = self.finish("codex", 16, "d16")
+        (self.root / ".git/info/exclude").write_text("bin/\n")
+        (wt / "appsettings.Production.json").write_text('{"tracked": true}')
+        subprocess.run(["git", "-C", str(wt), "add", "appsettings.Production.json"], check=True)
+        subprocess.run(["git", "-C", str(wt), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "settings"], check=True)
+        tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName=record["branch"], headRefOid=tip, baseRefName="develop")))
+        (wt / "bin").mkdir()
+        (wt / "bin/appsettings.Production.json").write_text('{"password": "real"}')
+        plan = json.loads(self.command("cleanup", "codex", "16").stdout)
+        self.assertEqual(plan["ignored_files"], ["bin/appsettings.Production.json"])
+
     def test_merge_verification_needs_repository_and_base(self):
         wt, record = self.finish("codex", 15, "d15")
         (self.root / ".ai/project.json").write_text(json.dumps({"base": "origin/develop"}))
-        self.assertNotEqual(self.command("cleanup", "codex", "15").returncode, 0)
-        self.assertNotEqual(self.command("release", "codex", "15").returncode, 0)
+        for command in (("cleanup", "codex", "15"), ("release", "codex", "15")):
+            result = self.command(*command)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("repository and the base branch", result.stderr)
 
     def test_cleanup_requires_the_project_base_branch(self):
         wt, record = self.finish("codex", 13, "d13")

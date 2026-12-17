@@ -34,12 +34,16 @@ def shared_root():
 # the control there.
 GH = ["gh"]
 
-# Ignored directories that a build recreates, unless they hold something that looks like a secret. A file whose name is
-# tracked in the repository is a build copy of tracked content (appsettings.Development.json in bin) and does not count.
+# Ignored directories that a build recreates, unless they hold something that looks like a secret. This is a best-effort
+# name check, not a scan: look at `git status --ignored` yourself before authorizing a deletion.
 REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "testresults"}
-BUILD_FILE = re.compile(r".+\.(dll|pdb|xml|js|mjs|cjs|map|ts|md|cache)$", re.I)
-SECRET_FILE = re.compile(r"^(\.env(rc|\..+)?|\.npmrc|\.netrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519).*|.+\.(pem|key|pfx|p12|p8|jks|keystore|kdbx|env|local)|appsettings\..+\.json|.*(secret|credential|token).*)$", re.I)
-SECRET_DIR = re.compile(r"^(\.ssh|\.aws|\.gnupg|secrets?|credentials?)$", re.I)
+# Names that are secrets whatever their extension.
+SECRET_STRONG = re.compile(r"^(\.env(rc|\..+)?|\.npmrc|\.netrc|\.pgpass|\.htpasswd|\.pypirc|id_(rsa|dsa|ecdsa|ed25519).*|"
+                           r".+\.(pem|key|pfx|p12|p8|jks|keystore|kdbx|ppk|gpg|tfvars|tfstate|env|local)|appsettings\..+\.json)$", re.I)
+# Names that only suggest a secret; build artifacts and source files carrying such a word are not reported.
+SECRET_WORD = re.compile(r".*(secret|credential|token|passw).*", re.I)
+BUILD_FILE = re.compile(r".+\.(dll|pdb|xml|js|mjs|cjs|jsx|ts|tsx|mts|cts|map|md|pyc|wasm|node)$", re.I)
+SECRET_DIR = re.compile(r"^\.(ssh|aws|gnupg)$", re.I)
 TEMPLATE_NAME = re.compile(r"\.(example|sample|template)$", re.I)
 
 
@@ -65,13 +69,23 @@ def pr_info(root, pr):
 
 def local_files(wt, entries):
     """Ignored entries that are not plain build output. A build directory counts as disposable only when nothing in
-    it looks like a secret or a local setting that the repository does not itself track."""
-    tracked = {Path(x).name.casefold() for x in subprocess.check_output(
-        ["git", "-C", str(wt), "ls-files", "-z"], text=True, encoding="utf-8").split("\0") if x}
+    it looks like a secret or a local setting. A file that is byte-identical to a tracked file of the same name is a
+    build copy (appsettings.Development.json in bin); a different file of that name is not."""
+    tracked = {}
+    for name in subprocess.check_output(["git", "-C", str(wt), "ls-files", "-z"], text=True, encoding="utf-8").split("\0"):
+        if name:
+            tracked.setdefault(Path(name).name.casefold(), []).append(wt / name)
     found = []
 
     def unreadable(error):
-        found.append(str(Path(error.filename).relative_to(wt).as_posix()) + " (unreadable)")
+        found.append((error.filename or "an unreadable path") + " (unreadable)")
+
+    def build_copy(path):
+        try:
+            data = path.read_bytes() if path.stat().st_size <= 1_000_000 else None
+            return data is not None and any(o.is_file() and o.read_bytes() == data for o in tracked.get(path.name.casefold(), []))
+        except OSError:
+            return False
 
     for entry in entries:
         name = entry.rstrip("/")
@@ -80,9 +94,11 @@ def local_files(wt, entries):
             continue
         for folder, dirs, files in os.walk(wt / name, onerror=unreadable):
             found += [(Path(folder) / d).relative_to(wt).as_posix() + "/" for d in dirs if SECRET_DIR.match(d)]
-            found += [(Path(folder) / f).relative_to(wt).as_posix() for f in files
-                      if SECRET_FILE.match(f) and not TEMPLATE_NAME.search(f) and not BUILD_FILE.match(f)
-                      and f.casefold() not in tracked]
+            for f in files:
+                if TEMPLATE_NAME.search(f):
+                    continue
+                if (SECRET_STRONG.match(f) or (SECRET_WORD.match(f) and not BUILD_FILE.match(f))) and not build_copy(Path(folder) / f):
+                    found.append((Path(folder) / f).relative_to(wt).as_posix())
     return found
 
 
