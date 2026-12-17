@@ -13,7 +13,13 @@ import time
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+    return subprocess.check_output(["git", *args], text=True, encoding="utf-8", timeout=60).strip()
+
+
+def gitc(wt, *args):
+    """git -C wt ..., never raising: (exit code, stripped output). UTF-8 on every platform, bounded in time."""
+    r = subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    return r.returncode, r.stdout.strip()
 
 
 def shared_root():
@@ -51,6 +57,11 @@ COMPILED = re.compile(r".+\.(dll|pdb|pyc|wasm|node|exe|so)$", re.I)
 PACKAGE_SOURCE = re.compile(r".+\.(xml|js|mjs|cjs|jsx|ts|tsx|mts|cts|map|md)$", re.I)
 
 
+# Machine-local AI state. It is the registry itself or per-task scratch, so it is never an issue scope. Other .ai paths
+# (policies, project notes, skills, profile) are ordinary shared files and conflict like any other scope.
+LOCAL_AI = {"claims", "tasks", "cache", "artifacts"}
+
+
 def profile(root):
     path = root / ".ai/project.json"
     return json.loads(path.read_bytes()) if path.exists() else {}
@@ -65,7 +76,7 @@ def pr_info(root, pr):
         raise ValueError("project.json must name the repository and the base branch before a merge can be verified")
     command = [*GH, "pr", "view", str(pr), "-R", repo, "--json", "state,headRefName,headRefOid,baseRefName"]
     env = {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
-    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, env=env))
+    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, encoding="utf-8", env=env))
     if info.get("baseRefName") != base:
         info["state"] = "NOT-INTO-" + base
     return info
@@ -111,11 +122,71 @@ def local_files(wt, entries):
     return found
 
 
+def registered_worktrees():
+    return {Path(x[9:]).resolve() for x in git("worktree", "list", "--porcelain", "-z").split("\0") if x.startswith("worktree ")}
+
+
+def same_path(a, b):
+    return os.path.normcase(str(Path(a).resolve())) == os.path.normcase(str(Path(b).resolve()))
+
+
+def git_state(record):
+    """What Git itself reports for a claim, not what the registry remembers."""
+    wt = Path(record["worktree"])
+    state = dict(worktree_exists=wt.exists(), registered=False, branch=None, branch_matches=None, dirty=None)
+    if wt.exists() and wt.resolve() in registered_worktrees():
+        state["registered"] = True
+        state["branch"] = gitc(wt, "symbolic-ref", "--short", "-q", "HEAD")[1] or None
+        state["branch_matches"] = state["branch"] == record["branch"]
+        state["dirty"] = bool(gitc(wt, "--no-optional-locks", "status", "--porcelain")[1])
+    return state
+
+
+def mismatch(record):
+    state = git_state(record)
+    if state["registered"] and not state["branch_matches"]:
+        return (f"Git has {state['branch'] or 'a detached HEAD'} checked out in {record['worktree']} but the claim records "
+                f"{record['branch']}. Check which is right, then run update OWNER N --sync-branch")
+
+
+def protected(root, branch):
+    """Branches that are never a task branch: the profile base and the usual long-lived names."""
+    base = str(profile(root).get("base") or "").removeprefix("origin/")
+    return branch in {base, "main", "master"} - {""}
+
+
+def activity(wt):
+    """(seconds since the newest change, git lock path). Heuristic only: a process that is idle or writes elsewhere is not seen."""
+    gitdir = Path(gitc(wt, "rev-parse", "--absolute-git-dir")[1])
+    lock = next(iter(sorted(gitdir.glob("*.lock"))), None)      # index.lock, HEAD.lock and the like
+    changed = gitc(wt, "--no-optional-locks", "ls-files", "-m", "-d", "-o", "--exclude-standard", "-z")[1].split("\0")
+    stamps = []
+    for base, names in ((wt, [x for x in changed if x]), (gitdir, ["index", "HEAD", "logs/HEAD"])):
+        for name in names:
+            try:
+                stamps.append((base / name).stat().st_mtime)
+            except OSError:
+                pass                                           # deleted or replaced while looking
+    return (time.time() - max(stamps) if stamps else float("inf")), lock
+
+
+def audit(directory, **fields):
+    """Append-only handoff log, one JSON object per line. The registry record is authoritative; this survives a release."""
+    line = json.dumps(dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), **fields), ensure_ascii=True)   # one physical line whatever the text
+    with (directory / "audit.jsonl").open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+
+
 def plan_cleanup(root, record, discard_ignored=False):
     """Return (problems, actions, ignored) for removing a finished task. Nothing is changed here.
 
     ignored lists the Git-ignored local files in the worktree that removing it would delete."""
     problems, actions, ignored = [], [], []
+    wrong = mismatch(record)
+    if wrong:
+        return [wrong], actions, ignored
     pr = record["pr"]
     info = pr_info(root, pr) if pr else {}
     if info.get("state") != "MERGED" or info.get("headRefName") != record["branch"]:
@@ -154,7 +225,7 @@ def plan_cleanup(root, record, discard_ignored=False):
         if tip != info.get("headRefOid"):
             problems.append("Local branch has commits that are not in the merged PR")
         else:
-            actions.append(["git", "branch", "-d", record["branch"]])
+            actions.append(["git", "branch", "-d", "--", record["branch"]])
     return problems, actions, ignored
 
 
@@ -181,14 +252,20 @@ def locked(directory):
 
 
 def scope(root, raw):
+    if not isinstance(raw, str):
+        raise ValueError(f"Expected a literal repository-relative scope: {raw!r}")
     raw = raw.replace("\\", "/").rstrip("/")
     if not raw or any(c in raw for c in '*?[]:<>|"') or any(
         p in ("", ".", "..") or p.endswith((" ", ".")) for p in raw.split("/")
     ):
         raise ValueError(f"Expected a literal repository-relative scope: {raw!r}")
     path = (root / raw).resolve().relative_to(root).as_posix()
-    if path == "." or path.split("/")[0].casefold() in (".git", ".ai"):
-        raise ValueError("Registry and Git metadata are outside issue scope")
+    parts = [p.casefold() for p in path.split("/")]
+    if path == "." or parts[0] == ".git":
+        raise ValueError("Git metadata is outside issue scope")
+    if parts[0] == ".ai" and (len(parts) == 1 or parts[1] in LOCAL_AI):
+        raise ValueError("Claim a specific file or folder under .ai (for example .ai/policies or .ai/project/engineering.md), "
+                         "never .ai itself or the machine-local claims, tasks, cache and artifacts")
     return path
 
 
@@ -197,24 +274,43 @@ def overlap(a, b):
     return a.startswith(b) or b.startswith(a)
 
 
+def retrying(action):
+    """Windows refuses to replace a file while a reader has it open, and a reader can miss it during the replace. Both pass in milliseconds."""
+    for attempt in range(40):
+        try:
+            return action()
+        except (PermissionError, FileNotFoundError):
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
+
+
+def load(path):
+    return retrying(lambda: json.loads(path.read_text(encoding="utf-8"))) if path.exists() else {}
+
+
 def save(path, records):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        json.dump(records, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
+    tmp = None
     try:
-        os.replace(tmp, path)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            json.dump(records, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        retrying(lambda: os.replace(tmp, path))
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp:
+            tmp.unlink(missing_ok=True)
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):
+        getattr(stream, "reconfigure", lambda **_: None)(encoding="utf-8", errors="replace")      # paths and branch names are UTF-8 whatever the console code page
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd", required=True)
-    commands.add_parser("list")
-    for action in ("reserve", "update", "release", "worktree", "cleanup"):
+    commands.add_parser("list").add_argument("--verify", action="store_true", help="Add what Git reports for each claim (checked-out branch, dirty state)")
+    for action in ("reserve", "update", "release", "worktree", "cleanup", "transfer"):
         p = commands.add_parser(action)
         p.add_argument("agent")
         if action == "reserve":
@@ -225,8 +321,14 @@ def main():
             p.add_argument("--add-scope", action="append", default=[])
             p.add_argument("--status", choices=("CLAIMED", "IN_PROGRESS", "BLOCKED", "COMPLETED"))
             p.add_argument("--pr")
+            p.add_argument("--sync-branch", action="store_true", help="Record the branch Git actually has checked out in the claim's worktree")
         if action == "release":
             p.add_argument("--human-authorized", action="store_true")
+        if action == "transfer":
+            p.add_argument("--to", required=True, help="Session slug of the new owner")
+            p.add_argument("--human-authorized", action="store_true", help="The user explicitly handed this issue to the new owner")
+            p.add_argument("--quiet-seconds", type=int, default=120, help="Refuse while the worktree changed more recently than this")
+            p.add_argument("--reason", default="")
         if action == "cleanup":
             p.add_argument("--apply", action="store_true", help="Without it only the plan is printed")
             p.add_argument("--force-branch", action="store_true", help="Authorized force delete, only after the plan verified the tip equals the merged PR head")
@@ -240,11 +342,21 @@ def main():
     directory = root / ".ai/claims"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "active.json"
+    if args.cmd == "list":
+        # No lock: the registry is replaced atomically, so a read is always whole, and git work never holds up other agents.
+        records = load(path)
+        if args.verify:
+            def verified(record):
+                try:
+                    return dict(record, git=git_state(record))
+                except (OSError, subprocess.SubprocessError, KeyError) as error:
+                    return dict(record, git=dict(error=str(error)))
+            records = {k: verified(v) for k, v in records.items()}
+        print(json.dumps(records, indent=2, ensure_ascii=False))
+        return
     with locked(directory):
-        records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-        if args.cmd == "list":
-            print(json.dumps(records, indent=2, ensure_ascii=False))
-            return
+        records = load(path)
+        begin, finish, notes = None, None, []
         if args.cmd == "reserve":
             batch = json.loads(Path(args.spec).read_text(encoding="utf-8-sig"))
             if not isinstance(batch, list) or not batch:
@@ -254,26 +366,77 @@ def main():
                 wt = Path(entry["worktree"])
                 if type(n) is not int or n < 1 or str(n) in records:
                     raise ValueError(f"Invalid or reserved issue: {n}")
-                if not wt.is_absolute() or wt.exists():
-                    raise ValueError("Choose a new absolute worktree path")
-                wt = wt.resolve()
-                for other in [root, *(Path(s[9:]).resolve() for s in git("worktree", "list", "--porcelain", "-z").split("\0") if s.startswith("worktree ")), *(Path(r["worktree"]) for r in records.values())]:
-                    if wt.is_relative_to(other) or other.is_relative_to(wt):
-                        raise ValueError(f"Worktree path overlaps {other}")
+                if not isinstance(entry.get("existing", False), bool):
+                    raise ValueError('"existing" must be true or false')
+                existing = entry.get("existing", False)
+                branch = f"{args.agent.split('-')[0]}/{args.agent}/issue-{n}"
+                if existing:
+                    # Adopt a checkout that already exists: nothing is created or moved, and the branch is whatever Git says.
+                    if not wt.is_absolute() or not wt.is_dir():
+                        raise ValueError("An existing worktree must be an absolute path to a checkout that exists")
+                    wt = wt.resolve()
+                    common = Path(git("-C", str(wt), "rev-parse", "--path-format=absolute", "--git-common-dir")).resolve()
+                    if wt == root or wt not in registered_worktrees() or common != Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")).resolve():
+                        raise ValueError(f"{wt} is not a linked worktree of this repository")
+                    branch = gitc(wt, "symbolic-ref", "--short", "-q", "HEAD")[1]
+                    if not branch or protected(root, branch):
+                        raise ValueError("The existing worktree must be on its own task branch: not detached, not the base branch, not main or master")
+                    for r in records.values():
+                        if r["branch"] == branch or same_path(r["worktree"], wt) or wt.is_relative_to(Path(r["worktree"]).resolve()) or Path(r["worktree"]).resolve().is_relative_to(wt):
+                            raise ValueError(f"Issue #{r['issue']} already claims this worktree or branch")
+                    notes.append(dict(issue=n, adopted=str(wt), branch=branch, dirty=git_state(dict(worktree=str(wt), branch=branch))["dirty"]))
+                else:
+                    if not wt.is_absolute() or wt.exists():
+                        raise ValueError("Choose a new absolute worktree path")
+                    wt = wt.resolve()
+                    for other in [root, *registered_worktrees(), *(Path(r["worktree"]) for r in records.values())]:
+                        if wt.is_relative_to(other) or other.is_relative_to(wt):
+                            raise ValueError(f"Worktree path overlaps {other}")
                 scopes = entry["scopes"]
                 if not isinstance(scopes, list) or not scopes:
                     raise ValueError("Provide at least one file or directory scope")
                 records[str(n)] = dict(issue=n, agent=args.agent, status="CLAIMED",
                     reserved_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                    branch=f"{args.agent.split('-')[0]}/{args.agent}/issue-{n}", worktree=str(wt),
-                    scopes=[scope(root, s) for s in scopes], pr=None)
+                    branch=branch, worktree=str(wt),
+                    scopes=[scope(root, s) for s in scopes], pr=None, **(dict(adopted=True) if existing else {}))
         else:
             record = records.get(str(args.issue))
             if not record or record["agent"] != args.agent:
                 raise ValueError("No matching reservation for this owner")
-            if args.cmd == "worktree":
-                profile = root / ".ai/project.json"
-                base = json.loads(profile.read_bytes())["base"] if profile.exists() else None
+            if args.cmd == "worktree" and record.get("adopted"):
+                wrong = mismatch(record)
+                if wrong or not git_state(record)["registered"]:
+                    raise ValueError(wrong or "The adopted worktree is missing or no longer registered")
+                print("adopted worktree verified, nothing to create")
+                return
+            if args.cmd == "transfer":
+                if not args.human_authorized:
+                    raise ValueError("Handing a claim to another agent needs the user's explicit authorization: rerun with --human-authorized")
+                if not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.to) or args.to == args.agent:
+                    raise ValueError("Use a different lowercase session slug for the new owner")
+                wrong = mismatch(record)
+                if wrong:
+                    raise ValueError(wrong)
+                state = git_state(record)
+                if state["worktree_exists"] and not state["registered"]:
+                    raise ValueError(f"{record['worktree']} exists but is not a registered worktree of this repository, so nothing about it can be verified")
+                if state["registered"]:
+                    age, lock = activity(Path(record["worktree"]))
+                    if lock:
+                        raise ValueError(f"{lock} exists: a Git command is running in the worktree. Wait for it, then retry")
+                    if age < max(0, args.quiet_seconds):
+                        raise ValueError(f"The worktree changed {int(age)} s ago, so the previous owner may still be writing. Stop that session, "
+                                         f"wait {args.quiet_seconds} s or rerun with a smaller --quiet-seconds once you are sure it is idle")
+                head = gitc(record["worktree"], "rev-parse", "-q", "--verify", "HEAD")[1] if state["registered"] else ""
+                fact = {"from": record["agent"], "to": args.to, "issue": record["issue"], "branch": record["branch"],
+                        "worktree": record["worktree"], "head": head, "reason": args.reason[:500], "verified": state["registered"],
+                        "authorized_by": "flag"}
+                record["agent"] = args.to
+                record.setdefault("transfers", []).append(dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), **{k: fact[k] for k in ("from", "to", "head", "reason", "verified")}))
+                begin = lambda: audit(directory, event="transfer-begin", **fact)
+                finish = lambda: audit(directory, event="transfer-done", **fact)
+            elif args.cmd == "worktree":
+                base = profile(root).get("base")
                 if not base or base.startswith("-"):
                     raise ValueError("Configure a verified base")
                 sha = git("rev-parse", "--verify", base + "^{commit}")
@@ -287,8 +450,11 @@ def main():
                     with destination.open("x", encoding="utf-8") as f:
                         f.write(f"Read and follow {root / name} and {root / '.ai/WORKFLOW.md'} before issue work.\n")
                 return
-            if args.cmd == "release":
+            elif args.cmd == "release":
                 if not args.human_authorized:
+                    wrong = mismatch(record)
+                    if wrong:
+                        raise ValueError(wrong)
                     pr = record["pr"]
                     info = pr_info(root, pr) if pr else {}
                     if info.get("state") != "MERGED" or info.get("headRefName") != record["branch"]:
@@ -313,7 +479,7 @@ def main():
                                 kept = record["branch"]
                                 continue
                             # Squash merge: the tip equals the merged PR head (checked in the plan) and the user authorized it.
-                            cmd = ["git", "branch", "-D", record["branch"]]
+                            cmd = ["git", "branch", "-D", "--", record["branch"]]
                         else:
                             continue
                     subprocess.run(cmd, cwd=root, check=True)
@@ -322,6 +488,15 @@ def main():
                                      "The claim is kept. After the user authorizes it, rerun with --apply --force-branch.")
                 del records[str(args.issue)]
             else:
+                if args.sync_branch:
+                    state = git_state(record)
+                    if not state["registered"] or not state["branch"]:
+                        raise ValueError("The claim's worktree must exist, be registered and have a branch checked out")
+                    if protected(root, state["branch"]):
+                        raise ValueError(f"{state['branch']} is the base or a long-lived branch, not a task branch")
+                    if any(r["branch"] == state["branch"] for r in records.values() if r is not record):
+                        raise ValueError(f"{state['branch']} belongs to another claim")
+                    record["branch"] = state["branch"]
                 record["scopes"] = sorted(set(record["scopes"] + [scope(root, s) for s in args.add_scope]))
                 if args.status:
                     record["status"] = args.status
@@ -336,7 +511,16 @@ def main():
                     for y in b["scopes"]:
                         if overlap(x, y):
                             raise ValueError(f"Scope conflict #{a['issue']} {x} / #{b['issue']} {y}")
+        if begin:
+            begin()     # intent first: a crash before the replace below leaves the old owner in charge
         save(path, records)
+        for note in notes:
+            print(json.dumps(note))
+        if finish:
+            try:
+                finish()
+            except OSError as error:
+                print(f"warning: the transfer is recorded in the registry but the audit log could not be written: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":

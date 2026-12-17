@@ -43,7 +43,7 @@ class RegistryTest(unittest.TestCase):
 
     def command(self, *args, cwd=None):
         return subprocess.run([sys.executable, self.script, *args], cwd=cwd or self.root,
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, encoding="utf-8")
 
     def race(self, issues, scopes):
         workers = []
@@ -252,6 +252,312 @@ class RegistryTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(wt.exists() and record["branch"] in self.branches())
         self.assertNotEqual(self.command("release", "codex", "13").returncode, 0)
+
+    # Handoff, adopted worktrees, verified Git state and .ai scopes.
+    def adopt(self, issue, branch, name=None, scope="docs"):
+        """A worktree that already exists on a branch of its own, as a legacy installation or another tool leaves it."""
+        wt = self.base / (name or f"legacy-{issue}")
+        self.git("worktree", "add", "-q", "-b", branch, str(wt), "HEAD")
+        return wt
+
+    def reserve_existing(self, agent, issue, wt, scope="docs"):
+        spec = self.base / f"existing-{agent}-{issue}.json"
+        spec.write_text(json.dumps([dict(issue=issue, worktree=str(wt), scopes=[scope], existing=True)]))
+        return self.command("reserve", agent, spec)
+
+    def records(self):
+        return json.loads(self.command("list").stdout)
+
+    def transfer(self, owner, issue, to, *extra):
+        return self.command("transfer", owner, str(issue), "--to", to, "--quiet-seconds", "0", *extra)
+
+    def test_transfer_keeps_issue_branch_worktree_and_scopes(self):
+        wt = self.adopt(146, "ai/codex/issue-146")
+        self.assertEqual(self.reserve_existing("codex", 146, wt, "docs/a").returncode, 0)
+        before = self.records()["146"]
+        self.assertEqual(before["branch"], "ai/codex/issue-146")
+        self.assertNotEqual(self.transfer("codex", 146, "claude").returncode, 0)     # needs the human
+        self.assertEqual(self.records()["146"]["agent"], "codex")
+        done = self.transfer("codex", 146, "claude", "--human-authorized", "--reason", "codex limit reached")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        after = self.records()["146"]
+        for key in ("issue", "branch", "worktree", "scopes", "status", "reserved_at"):
+            self.assertEqual(after[key], before[key], key)
+        self.assertEqual(after["agent"], "claude")
+        self.assertEqual(after["transfers"][0]["from"], "codex")
+        self.assertEqual(after["transfers"][0]["to"], "claude")
+        self.assertEqual(after["transfers"][0]["reason"], "codex limit reached")
+        self.assertTrue(wt.exists())
+        self.assertEqual(subprocess.check_output(["git", "-C", str(wt), "branch", "--show-current"], text=True).strip(), "ai/codex/issue-146")
+        for old in (("update", "codex", "146", "--status", "BLOCKED"), ("update", "codex", "146", "--add-scope", "docs/b"),
+                    ("release", "codex", "146", "--human-authorized"), ("worktree", "codex", "146"), ("cleanup", "codex", "146")):
+            self.assertNotEqual(self.command(*old).returncode, 0, old)          # the previous owner is out
+        self.assertEqual(self.command("update", "claude", "146", "--status", "IN_PROGRESS").returncode, 0)
+        self.assertNotEqual(self.transfer("codex", 146, "other", "--human-authorized").returncode, 0)   # stale owner
+
+    def test_transfer_then_release_and_cleanup_with_the_original_branch(self):
+        wt = self.adopt(146, "ai/codex/issue-146")
+        self.assertEqual(self.reserve_existing("codex", 146, wt).returncode, 0)
+        (wt / "work.txt").write_text("x")
+        subprocess.run(["git", "-C", str(wt), "add", "work.txt"], check=True)
+        subprocess.run(["git", "-C", str(wt), "-c", "user.name=T", "-c", "user.email=t@e.invalid", "commit", "-qm", "work"], check=True)
+        self.assertEqual(self.transfer("codex", 146, "claude", "--human-authorized").returncode, 0)
+        tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName="ai/codex/issue-146", headRefOid=tip, baseRefName="develop")))
+        self.assertEqual(self.command("update", "claude", "146", "--pr", "9", "--status", "COMPLETED").returncode, 0)
+        done = self.command("cleanup", "claude", "146", "--apply", "--force-branch")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(wt.exists())
+        self.assertNotIn("ai/codex/issue-146", self.branches())
+        self.assertNotIn("146", self.records())
+
+    def test_transfer_release_after_merge_needs_no_human(self):
+        wt = self.adopt(147, "ai/codex/issue-147")
+        self.assertEqual(self.reserve_existing("codex", 147, wt).returncode, 0)
+        self.assertEqual(self.transfer("codex", 147, "claude", "--human-authorized").returncode, 0)
+        tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName="ai/codex/issue-147", headRefOid=tip, baseRefName="develop")))
+        self.command("update", "claude", "147", "--pr", "9", "--status", "COMPLETED")
+        self.assertEqual(self.command("release", "claude", "147").returncode, 0)
+
+    def test_transfer_refuses_recent_activity_and_a_git_lock(self):
+        wt = self.adopt(148, "ai/codex/issue-148")
+        self.assertEqual(self.reserve_existing("codex", 148, wt).returncode, 0)
+        (wt / "edit.txt").write_text("just written")
+        busy = self.command("transfer", "codex", "148", "--to", "claude", "--human-authorized")      # default quiet period
+        self.assertNotEqual(busy.returncode, 0)
+        self.assertIn("still be writing", busy.stderr)
+        self.assertEqual(self.records()["148"]["agent"], "codex")
+        os.utime(wt / "edit.txt", (1, 1))
+        gitdir = Path(subprocess.check_output(["git", "-C", str(wt), "rev-parse", "--absolute-git-dir"], text=True).strip())
+        for name in ("index", "HEAD", "logs/HEAD"):
+            if (gitdir / name).exists():
+                os.utime(gitdir / name, (1, 1))
+        self.assertEqual(self.command("transfer", "codex", "148", "--to", "claude", "--human-authorized").returncode, 0)
+        wt2 = self.adopt(149, "ai/codex/issue-149")
+        self.assertEqual(self.reserve_existing("codex", 149, wt2, "zdocs").returncode, 0)
+        gitdir2 = Path(subprocess.check_output(["git", "-C", str(wt2), "rev-parse", "--absolute-git-dir"], text=True).strip())
+        (gitdir2 / "index.lock").write_text("")
+        locked = self.transfer("codex", 149, "claude", "--human-authorized")
+        self.assertNotEqual(locked.returncode, 0)
+        self.assertIn("index.lock", locked.stderr)
+
+    def test_transfer_refuses_a_worktree_on_another_branch_or_a_missing_owner(self):
+        wt = self.adopt(150, "ai/codex/issue-150")
+        self.assertEqual(self.reserve_existing("codex", 150, wt).returncode, 0)
+        subprocess.run(["git", "-C", str(wt), "switch", "-q", "-c", "elsewhere"], check=True)
+        result = self.transfer("codex", 150, "claude", "--human-authorized")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("elsewhere", result.stderr)
+        self.assertNotEqual(self.transfer("codex", 999, "claude", "--human-authorized").returncode, 0)
+        self.assertNotEqual(self.transfer("codex", 150, "codex", "--human-authorized").returncode, 0)
+        self.assertNotEqual(self.transfer("codex", 150, "Bad Name", "--human-authorized").returncode, 0)
+
+    def test_concurrent_transfers_have_one_winner(self):
+        wt = self.adopt(151, "ai/codex/issue-151")
+        self.assertEqual(self.reserve_existing("codex", 151, wt).returncode, 0)
+        workers = [subprocess.Popen([sys.executable, self.script, "transfer", "codex", "151", "--to", target, "--human-authorized",
+                                     "--quiet-seconds", "0"], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                   for target, cwd in (("claude", self.root), ("gemini", self.peer))]
+        for worker in workers:
+            worker.communicate(timeout=20)
+        self.assertEqual(sorted(w.returncode for w in workers), [0, 1])
+        record = self.records()["151"]
+        self.assertIn(record["agent"], ("claude", "gemini"))
+        self.assertEqual(len(record["transfers"]), 1)
+
+    def test_interrupted_transfer_recovery(self):
+        wt = self.adopt(152, "ai/codex/issue-152")
+        self.assertEqual(self.reserve_existing("codex", 152, wt).returncode, 0)
+        # A crash after the intent was logged and before the registry was replaced leaves the previous owner in charge.
+        code = ("import coord; d=coord.Path('../claims'); coord.audit(d, event='transfer-begin', issue=152, **{'from': 'codex', 'to': 'claude'});"
+                "import os; os._exit(9)")
+        self.assertEqual(subprocess.run([sys.executable, "-c", code], cwd=self.script.parent).returncode, 9)
+        self.assertEqual(self.records()["152"]["agent"], "codex")
+        self.assertNotEqual(self.command("update", "claude", "152", "--status", "IN_PROGRESS").returncode, 0)
+        self.assertEqual(self.transfer("codex", 152, "claude", "--human-authorized").returncode, 0)
+        lines = [json.loads(x) for x in (self.root / ".ai/claims/audit.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([x["event"] for x in lines], ["transfer-begin", "transfer-begin", "transfer-done"])
+        # The record inside the registry is authoritative even when the closing audit line was lost.
+        (self.root / ".ai/claims/audit.jsonl").write_text("")
+        self.assertEqual(self.records()["152"]["transfers"][0]["to"], "claude")
+        self.assertEqual(self.command("update", "claude", "152", "--status", "IN_PROGRESS").returncode, 0)
+
+    def test_legacy_record_without_new_fields_transfers(self):
+        wt = self.adopt(153, "ai/codex/issue-153")
+        legacy = dict(issue=153, agent="codex", status="IN_PROGRESS", reserved_at="2026-12-12T18:02:47+00:00",
+                      branch="ai/codex/issue-153", worktree=str(wt), scopes=["docs"], pr=None)
+        (self.root / ".ai/claims").mkdir(parents=True, exist_ok=True)
+        (self.root / ".ai/claims/active.json").write_text(json.dumps({"153": legacy}))
+        self.assertEqual(self.transfer("codex", 153, "claude", "--human-authorized").returncode, 0)
+        self.assertEqual(self.records()["153"]["agent"], "claude")
+        self.assertEqual(self.records()["153"]["status"], "IN_PROGRESS")
+
+    def test_adopting_an_existing_worktree_is_verified(self):
+        wt = self.adopt(154, "ai/codex/issue-154")
+        (wt / "dirty.txt").write_text("unfinished")
+        done = self.reserve_existing("codex", 154, wt)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        record = self.records()["154"]
+        self.assertEqual((record["branch"], record["worktree"]), ("ai/codex/issue-154", str(wt.resolve())))
+        self.assertTrue(record["adopted"])
+        self.assertEqual(self.command("worktree", "codex", "154").returncode, 0)     # nothing to create, the checkout is verified
+        self.assertTrue((wt / "dirty.txt").exists())
+        self.assertNotEqual(self.reserve_existing("claude", 155, wt, "docs2").returncode, 0)          # same worktree twice
+        self.assertNotEqual(self.reserve_existing("claude", 155, self.base / "missing", "docs2").returncode, 0)
+        self.assertIn("not a linked worktree", self.reserve_existing("claude", 155, self.root, "docs2").stderr)    # the primary checkout
+        self.assertIn("own task branch", self.reserve_existing("claude", 155, self.peer, "docs2").stderr)         # detached
+        outside = self.base / "outside"
+        subprocess.run(["git", "init", "-q", str(outside)], check=True)
+        self.assertNotEqual(self.reserve_existing("claude", 155, outside, "docs2").returncode, 0)     # another repository
+        subprocess.run(["git", "-C", str(wt), "switch", "-q", "--detach"], check=True)        # frees the branch for a second checkout
+        twin = self.base / "twin"
+        self.git("worktree", "add", "-q", str(twin), "ai/codex/issue-154")
+        clash = self.reserve_existing("claude", 155, twin, "docs2")
+        self.assertNotEqual(clash.returncode, 0)
+        self.assertIn("already claims this worktree or branch", clash.stderr)
+        subprocess.run(["git", "-C", str(wt), "switch", "-q", "ai/codex/issue-154"], capture_output=True)
+        self.assertNotEqual(self.reserve_existing("claude", 156, self.adopt(156, "ai/claude/issue-156"), "docs/a").returncode, 0)   # scope conflict
+        self.assertEqual(sorted(self.records()), ["154"])
+
+    def test_review_findings(self):
+        # non-ASCII path
+        wt = self.adopt(170, "ai/codex/issue-170", name="\u0434\u0435\u043d\u0438\u0441-wt")
+        self.assertEqual(self.reserve_existing("codex", 170, wt, "u170").returncode, 0)
+        self.assertEqual(self.transfer("codex", 170, "claude", "--human-authorized").returncode, 0)
+        self.assertEqual(json.loads(self.command("list", "--verify").stdout)["170"]["git"]["branch_matches"], True)
+        # a plain directory that is not a worktree, and a worktree that does not exist yet
+        plain = self.base / "plain"
+        plain.mkdir()
+        legacy = dict(issue=171, agent="codex", status="CLAIMED", reserved_at="x", branch="ai/codex/issue-171", worktree=str(plain), scopes=["u171"], pr=None)
+        missing = dict(issue=172, agent="codex", status="CLAIMED", reserved_at="x", branch="ai/codex/issue-172", worktree=str(self.base / "nowhere"), scopes=["u172"], pr=None)
+        records = self.records()
+        records.update({"171": legacy, "172": missing})
+        (self.root / ".ai/claims/active.json").write_text(json.dumps(records))
+        refused = self.transfer("codex", 171, "claude", "--human-authorized")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("not a registered worktree", refused.stderr)
+        self.assertEqual(self.transfer("codex", 172, "claude", "--human-authorized").returncode, 0)
+        self.assertEqual(self.records()["172"]["transfers"][0]["verified"], False)
+        # base and long-lived branches are never task branches
+        self.assertIn("own task branch", self.reserve_existing("codex", 173, self.adopt(173, "main"), "u173").stderr)
+        w, rec = self.finish("claude", 174, "u174x")
+        subprocess.run(["git", "-C", str(w), "switch", "-q", "-c", "develop"], check=True)
+        result = self.command("update", "claude", "174", "--sync-branch")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("long-lived", result.stderr)
+        # input types
+        spec = self.base / "types.json"
+        spec.write_text(json.dumps([dict(issue=175, worktree=str(self.base / "t175"), scopes=[1])]))
+        result = self.command("reserve", "claude", spec)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("Traceback", result.stderr)
+        spec.write_text(json.dumps([dict(issue=175, worktree=str(self.base / "t175"), scopes=["u175"], existing="true")]))
+        self.assertIn("true or false", self.command("reserve", "claude", spec).stderr)
+
+    def test_audit_is_one_line_per_event_and_failures_do_not_half_apply(self):
+        wt = self.adopt(176, "ai/codex/issue-176")
+        self.assertEqual(self.reserve_existing("codex", 176, wt, "u176").returncode, 0)
+        reason = "x\u2028" + '{"event":"transfer-done","to":"mallory"}' + "\u0085" + "y" * 600
+        done = self.command("transfer", "codex", "176", "--to", "claude", "--human-authorized", "--quiet-seconds", "-5", "--reason", reason)
+        self.assertEqual(done.returncode, 0, done.stderr)          # a negative quiet period means none
+        raw = (self.root / ".ai/claims/audit.jsonl").read_bytes().decode("ascii")
+        self.assertEqual(len(raw.splitlines()), 2)
+        self.assertEqual(len(raw.split("\n")) - 1, 2)
+        lines = [json.loads(x) for x in raw.split("\n") if x]
+        self.assertEqual([x["event"] for x in lines], ["transfer-begin", "transfer-done"])
+        self.assertEqual(lines[1]["to"], "claude")
+        self.assertEqual(len(lines[1]["reason"]), 500)
+        self.assertEqual(lines[1]["authorized_by"], "flag")
+        wt2 = self.adopt(177, "ai/codex/issue-177")
+        self.assertEqual(self.reserve_existing("codex", 177, wt2, "u177").returncode, 0)
+        (self.root / ".ai/claims/audit.jsonl").unlink()
+        (self.root / ".ai/claims/audit.jsonl").mkdir()                     # the log cannot be written
+        failed = self.transfer("codex", 177, "claude", "--human-authorized")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(self.records()["177"]["agent"], "codex")         # nothing was applied
+
+    def test_readers_and_writers_do_not_fail_each_other(self):
+        self.assertEqual(self.reserve_existing("codex", 180, self.adopt(180, "ai/codex/issue-180"), "u180").returncode, 0)
+        readers = [subprocess.Popen([sys.executable, "-c", "import subprocess,sys\nfor _ in range(25):\n"
+                   f"    r=subprocess.run([sys.executable,{str(self.script)!r},'list'],capture_output=True,text=True)\n"
+                   "    sys.exit(r.returncode) if r.returncode else None"], cwd=self.root) for _ in range(2)]
+        for status in ("IN_PROGRESS", "BLOCKED", "IN_PROGRESS", "COMPLETED") * 6:
+            self.assertEqual(self.command("update", "codex", "180", "--status", status).returncode, 0)
+        for r in readers:
+            self.assertEqual(r.wait(timeout=120), 0)
+
+    def test_list_does_not_wait_for_the_registry_lock(self):
+        (self.root / ".ai/claims").mkdir(exist_ok=True)
+        holder = subprocess.Popen([sys.executable, "-c", "import coord,time; l=coord.locked(coord.Path('../claims')); l.__enter__(); print('held', flush=True); time.sleep(6)"],
+                                  cwd=self.script.parent, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            started = __import__("time").monotonic()
+            self.assertEqual(self.command("list", "--verify").returncode, 0)
+            self.assertLess(__import__("time").monotonic() - started, 4)
+        finally:
+            holder.kill()
+            holder.wait()
+
+    @unittest.skipUnless(os.name == "nt", "Windows paths are case insensitive")
+    def test_windows_path_spelling_does_not_matter(self):
+        wt = self.adopt(157, "ai/codex/issue-157")
+        self.assertEqual(self.reserve_existing("codex", 157, Path(str(wt).lower().replace("\\", "/"))).returncode, 0)
+        self.assertEqual(self.transfer("codex", 157, "claude", "--human-authorized").returncode, 0)
+        self.assertNotEqual(self.reserve_existing("other", 158, Path(str(wt).upper()), "docs2").returncode, 0)
+
+    def test_recorded_branch_is_checked_against_git(self):
+        wt, record = self.finish("claude", 20, "docs20")
+        subprocess.run(["git", "-C", str(wt), "switch", "-q", "-c", "ai/codex/issue-20"], check=True)    # Git stays on another branch
+        listing = json.loads(self.command("list", "--verify").stdout)["20"]
+        self.assertFalse(listing["git"]["branch_matches"])
+        self.assertEqual(listing["git"]["branch"], "ai/codex/issue-20")
+        self.assertNotIn("git", self.records()["20"])
+        tip = subprocess.check_output(["git", "-C", str(wt), "rev-parse", "HEAD"], text=True).strip()
+        self.reply.write_text(json.dumps(dict(state="MERGED", headRefName="ai/codex/issue-20", headRefOid=tip, baseRefName="develop")))
+        result = self.command("cleanup", "claude", "20", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ai/codex/issue-20", result.stderr)
+        self.assertTrue(wt.exists())
+        self.assertNotEqual(self.command("release", "claude", "20").returncode, 0)
+        self.assertEqual(self.command("update", "claude", "20", "--sync-branch").returncode, 0)
+        self.assertEqual(self.records()["20"]["branch"], "ai/codex/issue-20")
+        self.assertEqual(self.command("cleanup", "claude", "20", "--apply", "--force-branch").returncode, 0)
+
+    def test_sync_branch_refuses_a_branch_that_belongs_to_another_claim(self):
+        wt, record = self.finish("claude", 21, "docs21")
+        other, other_record = self.finish("codex", 22, "docs22")
+        subprocess.run(["git", "-C", str(other), "switch", "-q", "--detach"], check=True)
+        subprocess.run(["git", "-C", str(wt), "switch", "-q", "--detach"], check=True)
+        self.assertNotEqual(self.command("update", "claude", "21", "--sync-branch").returncode, 0)      # detached
+        subprocess.run(["git", "-C", str(wt), "switch", "-q", other_record["branch"]], capture_output=True)
+        self.assertNotEqual(self.command("update", "claude", "21", "--sync-branch").returncode, 0)      # not its own
+
+    def test_ai_scopes_for_infrastructure_maintenance(self):
+        spec = self.base / "ai.json"
+        for ok in (".ai/policies", ".AI/project/skills/a", ".ai\\project.json", ".agents/skills", ".claude/skills", "AGENTS.md"):
+            spec.write_text(json.dumps([dict(issue=60, worktree=str(self.base / "ai60"), scopes=[ok])]))
+            result = self.command("reserve", "claude", spec)
+            self.assertEqual(result.returncode, 0, (ok, result.stderr))
+            self.command("release", "claude", "60", "--human-authorized")
+        for bad in (".ai", ".ai/", ".ai/claims", ".ai/claims/active.json", ".ai/tasks", ".ai/cache/x", ".ai/artifacts", ".git", ".git/hooks", "."):
+            spec.write_text(json.dumps([dict(issue=61, worktree=str(self.base / "ai61"), scopes=[bad])]))
+            self.assertNotEqual(self.command("reserve", "claude", spec).returncode, 0, bad)
+        self.assertEqual(self.records(), {})
+
+    def test_ai_scopes_conflict_like_any_other(self):
+        first, second = self.base / "a.json", self.base / "b.json"
+        first.write_text(json.dumps([dict(issue=62, worktree=str(self.base / "ai62"), scopes=[".ai/policies"])]))
+        second.write_text(json.dumps([dict(issue=63, worktree=str(self.base / "ai63"), scopes=[".AI/Policies/routing.md"])]))
+        self.assertEqual(self.command("reserve", "claude", first).returncode, 0)
+        conflict = self.command("reserve", "codex", second)
+        self.assertNotEqual(conflict.returncode, 0)
+        self.assertIn("Scope conflict", conflict.stderr)
+        second.write_text(json.dumps([dict(issue=63, worktree=str(self.base / "ai63"), scopes=[".ai/project/engineering.md"])]))
+        self.assertEqual(self.command("reserve", "codex", second).returncode, 0)
+        self.assertNotEqual(self.command("update", "codex", "63", "--add-scope", ".ai/policies/delivery.md").returncode, 0)
+        self.assertNotEqual(self.command("update", "codex", "63", "--add-scope", ".ai").returncode, 0)
 
     def test_the_shipped_script_has_no_gh_override(self):
         source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
