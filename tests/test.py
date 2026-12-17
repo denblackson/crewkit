@@ -294,6 +294,22 @@ class Routes(unittest.TestCase):
             f=p/'.ai/project.json';prof=json.loads(f.read_text());prof['skills']=['grilling'];f.write_text(json.dumps(prof))
             subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
             self.assertEqual(d()['SK08'],'WARN')
+class HandoffRouting(unittest.TestCase):
+    """Handoff, skill loading, task packets and observability: policy wording plus the coordination script as installed (static; runtime behavior is in the trial evidence)."""
+    def test_policy_wording(self):
+        r=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        for need in ('update it at each checkpoint','so a stopped or transferred session can resume','approved decisions and constraints, the files or diff to read, the expected output and the stop conditions','must not rescan the repository','Claude Code read-only agents have no git: paste the verified diff','Codex read-only agents can run git read commands','The stage skills (context, design, execute, verify, knowledge-sync, deliver, improve) restate this policy as checklists','never authorizes edits','Never load a skill to confirm what a policy says',"read the packet's approved_decisions",'# Observability','Off by default and costs nothing','Mark each constraint as CrewKit policy or the user\'s instruction','no reasoning transcript'):self.assertIn(need,r)
+        w=(F/'core/templates/WORKFLOW.md').read_text(encoding='utf8')
+        for need in ('coord.py transfer OWNER N --to NEWOWNER --human-authorized','Do not release and reserve a new branch to change owner','"existing": true','list --verify','--sync-branch','cooperative','.ai scopes are allowed'):self.assertIn(need,w)
+    def test_explorer_stays_read_only_and_observe_flag_is_harmless(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
+            for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,str(p)],check=True,capture_output=True)
+            self.assertIn('tools: Read, Grep, Glob\n',(p/'.claude/agents/explorer.md').read_text(encoding='utf8'))
+            f=p/'.ai/project.json';prof=json.loads(f.read_text());prof['observe']=True;f.write_text(json.dumps(prof))
+            subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
+            out=json.loads(subprocess.run([sys.executable,A,'doctor',str(p),'--json'],text=True,capture_output=True).stdout)
+            self.assertNotEqual(out['readiness'],'BLOCKED')
 class DeliveryRules(unittest.TestCase):
     """#16 and #17: wording that real sessions followed (static check only; behavior is in the trial evidence)."""
     def test_delivery_policy_wording(self):
