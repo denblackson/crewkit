@@ -477,6 +477,16 @@ class RegistryTest(unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(self.records()["177"]["agent"], "codex")         # nothing was applied
 
+    def test_readers_and_writers_do_not_fail_each_other(self):
+        self.assertEqual(self.reserve_existing("codex", 180, self.adopt(180, "ai/codex/issue-180"), "u180").returncode, 0)
+        readers = [subprocess.Popen([sys.executable, "-c", "import subprocess,sys\nfor _ in range(25):\n"
+                   f"    r=subprocess.run([sys.executable,{str(self.script)!r},'list'],capture_output=True,text=True)\n"
+                   "    sys.exit(r.returncode) if r.returncode else None"], cwd=self.root) for _ in range(2)]
+        for status in ("IN_PROGRESS", "BLOCKED", "IN_PROGRESS", "COMPLETED") * 6:
+            self.assertEqual(self.command("update", "codex", "180", "--status", status).returncode, 0)
+        for r in readers:
+            self.assertEqual(r.wait(timeout=120), 0)
+
     def test_list_does_not_wait_for_the_registry_lock(self):
         (self.root / ".ai/claims").mkdir(exist_ok=True)
         holder = subprocess.Popen([sys.executable, "-c", "import coord,time; l=coord.locked(coord.Path('../claims')); l.__enter__(); print('held', flush=True); time.sleep(6)"],

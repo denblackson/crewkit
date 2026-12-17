@@ -76,7 +76,7 @@ def pr_info(root, pr):
         raise ValueError("project.json must name the repository and the base branch before a merge can be verified")
     command = [*GH, "pr", "view", str(pr), "-R", repo, "--json", "state,headRefName,headRefOid,baseRefName"]
     env = {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
-    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, env=env))
+    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, encoding="utf-8", env=env))
     if info.get("baseRefName") != base:
         info["state"] = "NOT-INTO-" + base
     return info
@@ -274,22 +274,39 @@ def overlap(a, b):
     return a.startswith(b) or b.startswith(a)
 
 
+def retrying(action):
+    """Windows refuses to replace a file while a reader has it open, and a reader can miss it during the replace. Both pass in milliseconds."""
+    for attempt in range(40):
+        try:
+            return action()
+        except (PermissionError, FileNotFoundError):
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
+
+
+def load(path):
+    return retrying(lambda: json.loads(path.read_text(encoding="utf-8"))) if path.exists() else {}
+
+
 def save(path, records):
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        json.dump(records, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-        f.flush()
-        os.fsync(f.fileno())
+    tmp = None
     try:
-        os.replace(tmp, path)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            json.dump(records, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        retrying(lambda: os.replace(tmp, path))
     finally:
-        tmp.unlink(missing_ok=True)
+        if tmp:
+            tmp.unlink(missing_ok=True)
 
 
 def main():
     for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(encoding="utf-8", errors="replace")      # paths and branch names are UTF-8 whatever the console code page
+        getattr(stream, "reconfigure", lambda **_: None)(encoding="utf-8", errors="replace")      # paths and branch names are UTF-8 whatever the console code page
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd", required=True)
     commands.add_parser("list").add_argument("--verify", action="store_true", help="Add what Git reports for each claim (checked-out branch, dirty state)")
@@ -327,7 +344,7 @@ def main():
     path = directory / "active.json"
     if args.cmd == "list":
         # No lock: the registry is replaced atomically, so a read is always whole, and git work never holds up other agents.
-        records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        records = load(path)
         if args.verify:
             def verified(record):
                 try:
@@ -338,7 +355,7 @@ def main():
         print(json.dumps(records, indent=2, ensure_ascii=False))
         return
     with locked(directory):
-        records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        records = load(path)
         begin, finish, notes = None, None, []
         if args.cmd == "reserve":
             batch = json.loads(Path(args.spec).read_text(encoding="utf-8-sig"))
