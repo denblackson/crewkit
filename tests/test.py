@@ -277,7 +277,7 @@ class Routes(unittest.TestCase):
     """Discussion routes: one policy source, governed skills actually installed."""
     def test_routing_and_governance(self):
         r=(F/'core/policies/routing.md').read_text(encoding='utf8')
-        for need in ('# Discussion routes','Route A','Route B, `grilling`','Route C, `grill-with-docs`','never by task size','Escalation','do not restart or repeat answered questions','never rewrite an approved decision','`grill-me` duplicates `grilling`'):self.assertIn(need,r)
+        for need in ('# Discussion routes','Route A','Route B, `grilling`','Route C, `grill-with-docs`','never by task size','Escalation','do not restart or repeat answered questions','never rewrite an approved decision','the objective consequences that follow from it','a new requirement, guarantee, ordering, limit or commitment the user did not approve is a question, not a record','`grill-me` duplicates `grilling`'):self.assertIn(need,r)
         gov=json.loads((F/'skill-governance.json').read_text(encoding='utf8'))['skills']
         for n in ('grilling','grill-with-docs','domain-modeling'):self.assertEqual(gov[n][0],'required')
         self.assertEqual(gov['grill-me'][0],'redundant')
