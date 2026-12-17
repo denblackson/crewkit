@@ -29,13 +29,17 @@ def shared_root():
 
 
 # The only source of merge truth: the gh found on PATH, asked about the repository named in the tracked project.json.
-# Tests patch this line in their own fixture copy of the script. A replaced gh binary or an edited script is outside what
-# a script can defend against; policy and review are the control there.
+# Tests patch this line in their own fixture copy of the script. The user's gh login and config are trusted, and so is the
+# gh on PATH: a replaced binary or an edited script is outside what a script can defend against; policy and review are
+# the control there.
 GH = ["gh"]
 
-# Ignored directories that a build recreates, unless they hold something that looks like a secret.
-REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "TestResults"}
-SECRET_NAME = re.compile(r"^(\.env(\..+)?|.+\.(pem|key|pfx|p12|env|local)|appsettings\..+\.json|.*credential.*|.*secret.*)$", re.I)
+# Ignored directories that a build recreates, unless they hold something that looks like a secret. A file whose name is
+# tracked in the repository is a build copy of tracked content (appsettings.Development.json in bin) and does not count.
+REGENERABLE = {"bin", "obj", "node_modules", "dist", "__pycache__", "testresults"}
+BUILD_FILE = re.compile(r".+\.(dll|pdb|xml|js|mjs|cjs|map|ts|md|cache)$", re.I)
+SECRET_FILE = re.compile(r"^(\.env(rc|\..+)?|\.npmrc|\.netrc|\.pgpass|id_(rsa|dsa|ecdsa|ed25519).*|.+\.(pem|key|pfx|p12|p8|jks|keystore|kdbx|env|local)|appsettings\..+\.json|.*(secret|credential|token).*)$", re.I)
+SECRET_DIR = re.compile(r"^(\.ssh|\.aws|\.gnupg|secrets?|credentials?)$", re.I)
 TEMPLATE_NAME = re.compile(r"\.(example|sample|template)$", re.I)
 
 
@@ -48,27 +52,37 @@ def pr_info(root, pr):
     """State of the recorded PR as GitHub reports it, for the repository and base branch named in project.json."""
     config = profile(root)
     repo = config.get("repository")
-    command = [*GH, "pr", "view", str(pr), *(["-R", repo] if repo else []), "--json", "state,headRefName,headRefOid,baseRefName"]
+    base = str(config.get("base") or "").removeprefix("origin/")
+    if not repo or not base:
+        raise ValueError("project.json must name the repository and the base branch before a merge can be verified")
+    command = [*GH, "pr", "view", str(pr), "-R", repo, "--json", "state,headRefName,headRefOid,baseRefName"]
     env = {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
     info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, env=env))
-    base = str(config.get("base") or "").removeprefix("origin/")
-    if base and info.get("baseRefName") != base:
+    if info.get("baseRefName") != base:
         info["state"] = "NOT-INTO-" + base
     return info
 
 
 def local_files(wt, entries):
-    """Ignored entries that are not plain build output: a build directory counts as disposable only when nothing
-    in it is named like a secret or a local setting."""
+    """Ignored entries that are not plain build output. A build directory counts as disposable only when nothing in
+    it looks like a secret or a local setting that the repository does not itself track."""
+    tracked = {Path(x).name.casefold() for x in subprocess.check_output(
+        ["git", "-C", str(wt), "ls-files", "-z"], text=True, encoding="utf-8").split("\0") if x}
     found = []
+
+    def unreadable(error):
+        found.append(str(Path(error.filename).relative_to(wt).as_posix()) + " (unreadable)")
+
     for entry in entries:
         name = entry.rstrip("/")
-        if not (entry.endswith("/") and Path(name).name in REGENERABLE):
+        if not (entry.endswith("/") and Path(name).name.casefold() in REGENERABLE):
             found.append(entry)
             continue
-        for folder, _, files in os.walk(wt / name):
-            found += [str((Path(folder) / f).relative_to(wt).as_posix()) for f in files
-                      if SECRET_NAME.match(f) and not TEMPLATE_NAME.search(f)]
+        for folder, dirs, files in os.walk(wt / name, onerror=unreadable):
+            found += [(Path(folder) / d).relative_to(wt).as_posix() + "/" for d in dirs if SECRET_DIR.match(d)]
+            found += [(Path(folder) / f).relative_to(wt).as_posix() for f in files
+                      if SECRET_FILE.match(f) and not TEMPLATE_NAME.search(f) and not BUILD_FILE.match(f)
+                      and f.casefold() not in tracked]
     return found
 
 
@@ -94,7 +108,7 @@ def plan_cleanup(root, record, discard_ignored=False):
             while i < len(raw):
                 if raw[i]:
                     status.append(raw[i])
-                    i += 2 if raw[i][0] in "RC" else 1   # a rename or copy carries its source path as the next field
+                    i += 2 if set(raw[i][:2]) & set("RC") else 1   # a rename or copy carries its source path as the next field
                 else:
                     i += 1
             stubs = {"AGENTS.md", "CLAUDE.md"}
