@@ -138,15 +138,18 @@ def advanced(p,lock,receipt):
     a dirty framework, local changes) stays an error. Returns a short description, or None."""
     try:new=json.loads(lock);old=json.loads(receipt)
     except (TypeError,ValueError):return None
-    if not isinstance(new,dict) or not isinstance(old,dict) or new.get('project')!=old.get('project'):return None
+    if not isinstance(new,dict) or not isinstance(old,dict) or not isinstance(new.get('framework'),dict) or not isinstance(old.get('framework'),dict) or not isinstance(new.get('files'),dict) or not isinstance(old.get('files'),dict) or not new.get('project') or new.get('project')!=old.get('project'):return None
     n,o=new.get('framework') or {},old.get('framework') or {}
     nr,orr=n.get('revision'),o.get('revision')
     if n.get('dirty') or o.get('dirty') or not nr or not orr or nr==orr or not all(re.fullmatch('[0-9a-f]{40}',x) for x in (nr,orr)):return None
+    here=revision()   # the lock must describe the framework that is installed and about to render it, not whatever the lock claims
+    if here['dirty'] or here['revision']!=nr:return None
     if subprocess.run(['git','-C',F,'merge-base','--is-ancestor',orr,nr],capture_output=True).returncode:return None
     changed=0
-    for k,h in (new.get('files') or {}).items():
-        b=safe(p/k)
-        if b is None:continue
+    for k,h in new['files'].items():
+        try:b=safe(p/k)
+        except (ValueError,OSError):return None
+        if b is None:return None      # a tracked file that is gone is a local change, not a step forward
         lf=b.replace(b'\r\n',b'\n')
         if h not in (sha(b),sha(lf),sha(lf.replace(b'\n',b'\r\n'))):return None
         changed+=old.get('files',{}).get(k)!=h

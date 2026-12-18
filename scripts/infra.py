@@ -377,7 +377,7 @@ def main(p,project,deep,as_json):
             step=crewkit.advanced(p,lockf.read_bytes(),receipt.read_bytes())
             if step:r.add('RC01','lock',WARN,'the lock is ahead of this checkout\'s receipt by a verified framework step ('+step+')','receipt equals lock','behind','Run crewkit.py sync once to accept the new lock and update the receipt.')
             else:r.add('RC01','lock',FAIL,'lock differs from the external receipt','receipt equals lock','differs','Inspect manual edits to the lock; restore it or roll back.')
-    except Exception:r.add('RC01','lock',SKIP,'receipt check needs a git checkout','receipt','n/a','')
+    except (OSError,subprocess.CalledProcessError):r.add('RC01','lock',SKIP,'receipt check needs a git checkout','receipt','n/a','')
     reg=jload(F/'skills.lock.json')
     gov=jload(F/'skill-governance.json')
     check_skills(r,p,profile,gov,reg)

@@ -68,6 +68,12 @@ def profile(root):
     return json.loads(path.read_bytes()) if path.exists() else {}
 
 
+def valid_repo(repo):
+    if not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*", repo):
+        raise ValueError("project.json repository must look like owner/name")
+    return repo
+
+
 def gh_env():
     return {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
 
@@ -348,6 +354,12 @@ def report_problems(text):
     return problems
 
 
+def user_open(entry):
+    """A processed report that needs the user stays open until a user-authorized decision follows the processing."""
+    done = entry.get("processed")
+    return bool(done and done.get("needs_user") and not any(d.get("user_authorized") and d["at"] >= done["at"] for d in entry.get("decisions", [])))
+
+
 def report_state(entry):
     for name, key in (("acknowledged", "ack"), ("processed", "processed"), ("read", "read")):
         if entry.get(key):
@@ -420,6 +432,8 @@ def report_main(args, root, directory, records):
         return index[rid]
 
     def content(entry):
+        if not re.fullmatch(r"R-[A-Za-z0-9-]+", entry["id"]) or entry["id"] != entry.get("id"):
+            raise ValueError("Report index entry has an invalid id")
         path = folder / (entry["id"] + ".md")
         data = path.read_bytes() if path.is_file() else None
         if data is None or hashlib.sha256(data).hexdigest() != entry["sha256"]:
@@ -439,7 +453,7 @@ def report_main(args, root, directory, records):
 
     def row(e):
         return dict(id=e["id"], state=report_state(e), kind=e["kind"], issue=e["issue"], agent=e["agent"], to=e["to"], title=e["title"],
-                    created_at=e["created_at"], decisions=len(e.get("decisions", [])), needs_user=bool(e.get("processed", {}).get("needs_user")),
+                    created_at=e["created_at"], decisions=len(e.get("decisions", [])), needs_user=user_open(e),
                     superseded_by=e.get("superseded_by"), duplicate_of=(e.get("processed") or {}).get("duplicate_of"))
 
     cmd = args.rcmd
@@ -470,6 +484,7 @@ def report_main(args, root, directory, records):
             if args.gh:
                 repo = profile(root).get("repository")
                 lookups = {}
+                repo = valid_repo(repo)
                 for name, query in (("issue", ["issue", "view", str(e["issue"]), "--json", "number,title,state,assignees"]),
                                     ("pull_requests", ["pr", "list", "--head", e["branch"], "--state", "all", "--json", "number,state,url,title"])):
                     try:
@@ -497,7 +512,7 @@ def report_main(args, root, directory, records):
                 awaiting_source_ack=[r["id"] for r in live if r["state"] == "processed"],
                 stale=[e["id"] for e in index.values() if stale(e, args.stale_hours)],
                 superseded=[r["id"] for r in rows.values() if r["superseded_by"]],
-                open_user_decisions=[r["id"] for r in live if r["needs_user"] and r["state"] != "acknowledged"],
+                open_user_decisions=[r["id"] for r in live if r["needs_user"]],
                 blocked=[c["issue"] for c in claims if c["status"] == "BLOCKED"] + [r["id"] for r in live if r["kind"] == "blocked" and r["state"] != "acknowledged"],
                 duplicates=[r["id"] for r in rows.values() if r["duplicate_of"]],
                 conflicts=conflicts)
@@ -510,6 +525,18 @@ def report_main(args, root, directory, records):
                 print("conflicts: " + ("; ".join(f"#{c['issue']} {','.join(c['sessions'])}" for c in conflicts) or "none"))
         return
 
+    text = None
+    if cmd == "create":                       # read before taking the registry lock, and bounded
+        source = Path(args.file)
+        if not source.is_file() or source.stat().st_size > 1_000_000:
+            raise ValueError("--file must be a regular file of at most 1 MB")
+        text = source.read_text(encoding="utf-8-sig")
+        for label, value in (("title", args.title), ("--to", args.to)):
+            if len(value) > 200:
+                raise ValueError(f"{label} is too long")
+    for label in ("decision", "route", "via", "ref", "duplicate_of"):
+        if len(getattr(args, label, "") or "") > 1000:
+            raise ValueError(f"--{label.replace('_', '-')} is too long")
     with locked(directory):
         records = load(directory / "active.json")
         index = load_index()
@@ -517,7 +544,10 @@ def report_main(args, root, directory, records):
         if cmd == "create":
             if not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.to):
                 raise ValueError("Use a lowercase session slug for --to")
-            text = Path(args.file).read_text(encoding="utf-8-sig")
+            if args.to == args.agent:
+                raise ValueError("A report must go to another session than its author")
+            if args.issue < 0:
+                raise ValueError("--issue must not be negative")
             problems = report_problems(text)
             if problems:
                 raise ValueError("Report is not complete: " + "; ".join(problems) + ". Run 'report template' for the structure")
@@ -534,7 +564,8 @@ def report_main(args, root, directory, records):
                          branch=branch, head=head, claim=dict(agent=claim["agent"], status=claim["status"], scopes=claim["scopes"], branch=claim["branch"]) if claim else None,
                          notifications=[], decisions=[])
             for old in index.values():
-                if old["agent"] == args.agent and old["issue"] == args.issue and old["title"].casefold() == args.title.casefold() and not old.get("superseded_by"):
+                if (old["agent"] == args.agent and old["issue"] == args.issue and old["title"].casefold() == args.title.casefold() and not old.get("superseded_by")
+                        and not old.get("decisions") and not old.get("processed")):       # a report that already has decisions stays on record
                     old["superseded_by"] = rid
                     entry["supersedes"] = old["id"]
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=folder, delete=False) as f:
@@ -547,8 +578,8 @@ def report_main(args, root, directory, records):
             finally:
                 tmp.unlink(missing_ok=True)
             index[rid] = entry
-            audit(directory, event="report-created", id=rid, agent=args.agent, to=args.to, issue=args.issue, sha256=digest)
             save(index_path, index)
+            audit(directory, event="report-created", id=rid, agent=args.agent, to=args.to, issue=args.issue, sha256=digest)
             print(json.dumps(dict(id=rid, location=str(folder / (rid + ".md")), to=args.to, state="created")))
             return
         entry = entry_for(index, args.id)
@@ -556,39 +587,54 @@ def report_main(args, root, directory, records):
             if args.agent != entry["agent"]:
                 raise ValueError("Only the session that wrote the report records its notification")
             entry["notifications"].append(dict(at=now().isoformat(), via=args.via, ref=args.ref, ok=not args.failed))
-            audit(directory, event="report-notified", id=entry["id"], via=args.via, ok=not args.failed, ref=args.ref)
+            event = dict(event="report-notified", id=entry["id"], via=args.via, ok=not args.failed, ref=args.ref)
         elif cmd == "read":
             need_recipient(entry, args.agent)
             text = content(entry)
             entry["read"] = dict(by=args.agent, at=now().isoformat(), sha256=entry["sha256"])
-            audit(directory, event="report-read", id=entry["id"], by=args.agent)
             save(index_path, index)
+            audit(directory, event="report-read", id=entry["id"], by=args.agent)
             print(text)
             return
         elif cmd == "decide":
             need_recipient(entry, args.agent)
-            if not entry.get("read") or entry["read"]["sha256"] != entry["sha256"]:
+            if not entry.get("read"):
                 raise ValueError("Read the full report (report read) before recording a decision")
+            content(entry)                                          # the stored text must still be the text that was read
+            if entry.get("processed") and not args.user_authorized:
+                raise ValueError("The report is already processed; only the user's answer (--user-authorized) can be added now")
             entry["decisions"].append(dict(at=now().isoformat(), by=args.agent, text=args.decision, user_authorized=args.user_authorized))
-            audit(directory, event="report-decision", id=entry["id"], by=args.agent, user_authorized=args.user_authorized, text=args.decision[:500])
+            event = dict(event="report-decision", id=entry["id"], by=args.agent, user_authorized=args.user_authorized, text=args.decision[:500])
         elif cmd == "process":
             need_recipient(entry, args.agent)
-            if not entry.get("read") or entry["read"]["sha256"] != entry["sha256"]:
+            if not entry.get("read"):
                 raise ValueError("Read the full report (report read) before processing it")
-            if not entry["decisions"] and not args.duplicate_of:
+            content(entry)
+            if entry.get("processed"):
+                raise ValueError("The report is already processed")
+            if args.duplicate_of:
+                twin = index.get(args.duplicate_of)
+                if twin is None or twin["id"] == entry["id"]:
+                    raise ValueError("--duplicate-of must name another existing report")
+                if not (entry["issue"] and twin["issue"] == entry["issue"]) and twin["sha256"] != entry["sha256"]:
+                    raise ValueError("A duplicate must concern the same issue or carry the same text")
+                if not entry["decisions"]:
+                    entry["decisions"].append(dict(at=now().isoformat(), by=args.agent, text=f"Duplicate of {twin['id']}", user_authorized=False))
+            elif not entry["decisions"]:
                 raise ValueError("Record the triage decision first (report decide), or mark it --duplicate-of another report")
-            if args.duplicate_of and args.duplicate_of not in index:
-                raise ValueError(f"No report {args.duplicate_of}")
             entry["processed"] = dict(by=args.agent, at=now().isoformat(), route=args.route, duplicate_of=args.duplicate_of, needs_user=args.needs_user)
-            audit(directory, event="report-processed", id=entry["id"], by=args.agent, route=args.route, duplicate_of=args.duplicate_of, needs_user=args.needs_user)
+            event = dict(event="report-processed", id=entry["id"], by=args.agent, route=args.route, duplicate_of=args.duplicate_of, needs_user=args.needs_user)
         elif cmd == "ack":
             if args.agent != entry["agent"]:
                 raise ValueError("Only the source session acknowledges the decision on its report")
             if not entry.get("processed"):
                 raise ValueError("The report has not been processed yet")
+            if user_open(entry):
+                raise ValueError("A decision only the user can make is still open on this report; record it with report decide --user-authorized")
             entry["ack"] = dict(by=args.agent, at=now().isoformat())
-            audit(directory, event="report-acknowledged", id=entry["id"], by=args.agent)
+            event = dict(event="report-acknowledged", id=entry["id"], by=args.agent)
         save(index_path, index)
+        audit(directory, **event)
         print(json.dumps(row(entry)))
 
 

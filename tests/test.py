@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 import tempfile,subprocess,sys,json,unittest,os,tomllib
 import atexit,os,shutil,tempfile
@@ -361,6 +362,39 @@ class LockAdvance(unittest.TestCase):
         self.assertEqual(self.receipt().read_bytes(),(self.p/'.ai/crewkit.lock.json').read_bytes())
         self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'PASS')
         self.assertNotIn('verified step',self.run_fw('sync').stdout)
+    def lock_and_receipt(self):
+        self.behind()
+        return self.p/'.ai/crewkit.lock.json',self.receipt()
+    def refused(self,note):
+        result=self.run_fw('sync')
+        self.assertNotEqual(result.returncode,0,note)
+        self.assertNotEqual(self.receipt().read_bytes(),(self.p/'.ai/crewkit.lock.json').read_bytes(),'the receipt must not follow a refused lock: '+note)
+    def test_malformed_lock_shapes_are_refused(self):
+        lock,r=self.lock_and_receipt();d=json.loads(lock.read_bytes())
+        d['framework']='x';lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+        self.refused('framework as a string')
+        self.assertNotEqual(self.run_fw('doctor').returncode,0)
+    def test_ahead_of_installed_framework_is_refused(self):
+        self.lock_and_receipt();self.g('checkout','-q',self.rev_a)        # the installed framework is older than the lock
+        self.refused('lock ahead of installed framework')
+        self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def test_dirty_installed_framework_is_refused(self):
+        self.lock_and_receipt();f=self.fw/'core/policies/routing.md';f.write_text(f.read_text(encoding='utf8')+'x',encoding='utf8')
+        self.refused('dirty installed framework')
+    def test_deleted_tracked_file_is_refused(self):
+        self.lock_and_receipt();(self.p/'.ai/policies/routing.md').unlink()
+        self.refused('deleted tracked file')
+        self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def test_forged_consistent_lock_is_caught_by_doctor_and_overwritten_by_sync(self):
+        lock,r=self.lock_and_receipt();f=self.p/'.ai/policies/routing.md';canonical=f.read_bytes()
+        f.write_bytes(canonical+b'forged\n')
+        d=json.loads(lock.read_bytes());d['files']['.ai/policies/routing.md']=hashlib.sha256(f.read_bytes()).hexdigest()
+        lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+        failed=[c['id'] for c in self.doctor()['checks'] if c['status']=='FAIL']
+        self.assertTrue(failed,'doctor must fail on a lock that does not equal the render of its revision')
+        self.assertEqual(self.run_fw('sync').returncode,0)
+        self.assertEqual(f.read_bytes(),canonical,'sync re-renders the canonical file over the forged one')
+
     def test_local_edits_hand_edited_locks_downgrades_and_dirty_locks_are_still_refused(self):
         for name in ('edited file','edited lock','downgrade','dirty','other project'):
             with self.subTest(name):

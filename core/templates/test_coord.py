@@ -625,12 +625,20 @@ Retry policy for refunds.
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(state(), "processed")
         self.assertNotEqual(self.command("report", "ack", "first-mate", rid).returncode, 0)     # only the source acknowledges
+        blocked = self.command("report", "ack", "backend", rid)
+        self.assertNotEqual(blocked.returncode, 0)                    # the user's decision is still open
+        self.assertIn("only the user", blocked.stderr)
+        self.assertEqual(json.loads(self.command("report", "overview", "--json").stdout)["open_user_decisions"], [rid])
+        self.assertNotEqual(self.command("report", "decide", "first-mate", rid, "--decision", "late change").returncode, 0)   # processed: no more triage
+        self.assertEqual(self.command("report", "decide", "first-mate", rid, "--decision", "User chose exponential retry", "--user-authorized").returncode, 0)
+        self.assertEqual(json.loads(self.command("report", "overview", "--json").stdout)["open_user_decisions"], [])
+        self.assertNotEqual(self.command("report", "process", "first-mate", rid).returncode, 0)  # not twice
         self.assertEqual(self.command("report", "ack", "backend", rid).returncode, 0)
         e = self.rentry(rid)
         self.assertEqual(state(), "acknowledged")
         self.assertEqual((e["read"]["by"], e["processed"]["by"], e["ack"]["by"], e["decisions"][0]["by"]), ("first-mate", "first-mate", "backend", "first-mate"))
         lines = [json.loads(x)["event"] for x in (self.root / ".ai/claims/audit.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(lines, ["report-created", "report-notified", "report-notified", "report-notified", "report-notified", "report-read", "report-decision", "report-processed", "report-acknowledged"])
+        self.assertEqual(lines, ["report-created", "report-notified", "report-notified", "report-notified", "report-notified", "report-read", "report-decision", "report-processed", "report-decision", "report-acknowledged"])
 
     def test_changed_or_missing_report_text_is_never_processed(self):
         rid = self.rid(self.report())
@@ -660,6 +668,48 @@ Retry policy for refunds.
         self.assertEqual(self.command("report", "process", "first-mate", other, "--duplicate-of", newer).returncode, 0)
         self.assertEqual(json.loads(self.command("report", "overview", "--json").stdout)["duplicates"], [other])
         self.assertNotEqual(self.command("report", "process", "first-mate", other, "--duplicate-of", "R-nope").returncode, 0)
+
+    def test_lifecycle_cannot_be_shortcut(self):
+        self.assertNotEqual(self.report(to="backend").returncode, 0)                 # a report to its own author
+        first = self.rid(self.report())
+        other = self.rid(self.report(agent="frontend", issue=13, title="Unrelated", text=self.GOOD + "\nOther.\n"))
+        for who, rid in (("first-mate", first), ("first-mate", other)):
+            self.command("report", "read", who, rid)
+        self.assertNotEqual(self.command("report", "process", "first-mate", first, "--duplicate-of", first).returncode, 0)    # itself
+        self.assertNotEqual(self.command("report", "process", "first-mate", first, "--duplicate-of", other).returncode, 0)    # unrelated report
+        self.assertEqual(self.entry_state(first), "read")
+        twin = self.rid(self.report(agent="frontend", issue=12, title="Twin", text=self.GOOD + "\nTwin.\n"))
+        self.command("report", "read", "first-mate", twin)
+        self.assertEqual(self.command("report", "process", "first-mate", twin, "--duplicate-of", first).returncode, 0)        # same issue
+        self.assertIn("Duplicate of", self.rentry(twin)["decisions"][0]["text"])         # the shortcut still leaves a recorded decision
+
+    def test_create_input_limits_and_repository_pattern(self):
+        big = self.base / "big.md"
+        big.write_text(self.GOOD + "x" * 1_100_000, encoding="utf-8")
+        result = self.command("report", "create", "backend", "--file", str(big), "--title", "T", "--issue", "1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("at most 1 MB", result.stderr)
+        self.assertNotEqual(self.command("report", "create", "backend", "--file", str(self.base), "--title", "T", "--issue", "1").returncode, 0)
+        rid = self.rid(self.report())
+        project = json.loads((self.root / ".ai/project.json").read_text(encoding="utf-8")) if (self.root / ".ai/project.json").exists() else {}
+        for bad in ("evil.example/o/r", "-x/y", "a b/c"):
+            project["repository"] = bad
+            (self.root / ".ai").mkdir(exist_ok=True)
+            (self.root / ".ai/project.json").write_text(json.dumps(project), encoding="utf-8")
+            result = self.command("report", "review", rid, "--gh")
+            self.assertNotEqual(result.returncode, 0, bad)
+            self.assertIn("owner/name", result.stderr)
+
+    def entry_state(self, rid):
+        return [r["state"] for r in json.loads(self.command("report", "list", "--all").stdout) if r["id"] == rid][0]
+
+    def test_a_decided_report_is_not_superseded(self):
+        first = self.rid(self.report())
+        self.command("report", "read", "first-mate", first)
+        self.command("report", "decide", "first-mate", first, "--decision", "accepted")
+        newer = self.rid(self.report(text=self.GOOD + "\nUpdate.\n"))
+        self.assertIsNone(self.rentry(first).get("superseded_by"))
+        self.assertEqual({r["id"] for r in json.loads(self.command("report", "list").stdout)}, {first, newer})
 
     def test_concurrent_senders(self):
         workers = []
