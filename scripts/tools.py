@@ -116,10 +116,11 @@ def probe_rider(pr):
     ok=False
     if hit:
         host,port=rider_target(hit[0][1])
-        s=socket.socket();s.settimeout(1)
-        try:s.connect((host,port));ok=host in ('127.0.0.1','localhost','::1')
-        except OSError:pass
-        finally:s.close()
+        if host in ('127.0.0.1','localhost'):
+            s=socket.socket();s.settimeout(1)
+            try:s.connect(('127.0.0.1',port));ok=True
+            except OSError:pass
+            finally:s.close()
     pr.step('discoverable',ok,'port reachable' if ok else 'IDE not listening (start the IDE and its MCP server)')
 def rider_target(url):
     """Host and port of an MCP url; only a loopback host counts as the local IDE."""
