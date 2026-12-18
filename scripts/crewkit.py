@@ -72,7 +72,7 @@ def render(c,profile):
         if profile.get('protected_paths'):add('.claude/settings.json',encode({'permissions':{'ask':['Edit('+('' if x.startswith('**') else '/')+x+')' for x in profile['protected_paths']]}}))
     add('.ai/engineering.md',read(c/'engineering.md') if (c/'engineering.md').exists() else 'Use repository conventions. Confirm unconfigured commands and base before implementation.\n')
     for n in ['WORKFLOW.md','packet.json']:add('.ai/'+n,read(T/n))
-    for n in ['coord.py','test_coord.py','graph.py']:add('.ai/scripts/'+n,read(T/n))
+    for n in ['coord.py','test_coord.py','graph.py','tools.py']:add('.ai/scripts/'+n,read(T/n))
     add('.ai/scripts/bootstrap.py',f"""import os,subprocess,sys
 home=os.environ.get('CREWKIT_HOME') or subprocess.run(['git','config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
 if not home:sys.exit('Set CREWKIT_HOME or run: git config crewkit.home <framework checkout>')

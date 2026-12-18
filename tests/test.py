@@ -367,13 +367,13 @@ class ToolInventory(unittest.TestCase):
         class A:pass
         calls=[]
         with mock.patch.object(tools,'run',side_effect=lambda c,**k:calls.append(c) or (0,'')):
-            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=0,level='configured')}):
+            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=0,level='configured',usable=False)}):
                 self.assertEqual(tools.prepare(Path('.'),'graphify',False,False),2);self.assertEqual(calls,[],'nothing runs without approval')
                 self.assertEqual(tools.prepare(Path('.'),'graphify',False,True),0);self.assertEqual(calls,[])
             plan=tools.prepare_plan('graphify')
             for c in plan:self.assertTrue(all(str(F) in x or x in ('-m','venv','pip','install','--disable-pip-version-check','-r') or x==sys.executable for x in c),'only the framework folder is touched: '+str(c))
             self.assertNotIn('global',' '.join(sum(plan,[])))
-            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=3,level='executable')}):
+            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=-1,level='none',usable=True)}):       # installed but the project is not configured yet: still nothing to install
                 self.assertEqual(tools.prepare(Path('.'),'graphify',True,False),0);self.assertEqual(calls,[],'already prepared: idempotent')
         pw=tools.prepare_plan('playwright-cli')[0]
         self.assertIn('--ignore-scripts',pw);self.assertEqual(pw[1],'ci','lockfile install, no install scripts')
@@ -395,6 +395,8 @@ class ReportsPolicy(unittest.TestCase):
         for need in ('# Reports between sessions','report create SOURCE','report notify SOURCE ID --via','--failed','report overview','report read ME ID','report review ID','report decide ME ID','report process ME ID','report ack SOURCE ID','Never treat a delivered message as a processed report'):self.assertIn(need,w)
         g=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8')
         self.assertIn('## Reports between chats',g)
+        r2=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        for need in ('# Tools','python .ai/scripts/tools.py --workflow NAME','agent-verified level exists only when a real provider session used the tool','one line per important tool','Name a tool as used only with execution evidence'):self.assertIn(need,r2)
         self.assertEqual(g.count('coord.py report create'),6)      # the section plus five specialist prompts
         self.assertIn('coord.py report overview',g.split('## 00 - First Mate')[1].split('## 01')[0])
     def test_nothing_project_specific(self):

@@ -109,7 +109,7 @@ def inventory(p,deep=False,only=None):
         pr=Probe(tid,p,deep)
         try:PROBES[tid](pr)
         except Exception as e:pr.notes.append('probe error: '+str(e)[:80])
-        out[tid]=dict(need=spec['need'],what=spec['what'],level=pr.level,reached=pr.reached,notes=pr.notes,fallback=spec['fallback'],for_=spec.get('for',{}),
+        out[tid]=dict(need=spec['need'],what=spec['what'],level=pr.level,reached=pr.reached,usable=any(n.startswith('executable: yes') for n in pr.notes),notes=pr.notes,fallback=spec['fallback'],for_=spec.get('for',{}),
                       agent_verified='NOT VERIFIED (needs a real provider session; see report tool evidence)',provider=spec.get('provider'))
     return out
 def policy(p,tid):
@@ -130,7 +130,7 @@ def prepare(p,tid,yes,dry):
     plan=prepare_plan(tid)
     if plan is None:sys.exit(f'{tid} is provided by the system; install it yourself ({REG["tools"][tid]["what"]})')
     have=inventory(p,False,[tid])[tid]
-    if have['reached']>=3:print(f'{tid}: already prepared ({have["level"]}); nothing to do');return 0
+    if have['usable']:print(f'{tid}: already prepared (executable); nothing to do');return 0
     ins=REG['tools'][tid]['install']
     print(f'{tid}: not ready (level {have["level"]}). Plan, size {ins["size"]}, network access to the package index, pinned by '+(ins.get('lock') or 'tools/package-lock.json')+':')
     for c in plan:print('  '+' '.join(c))
@@ -140,8 +140,8 @@ def prepare(p,tid,yes,dry):
         rc,out=run(c,timeout=900)
         if rc:print(out[-400:]);return 1
     after=inventory(p,False,[tid])[tid]
-    print(f'{tid}: prepared, level {after["level"]}')
-    return 0 if after['reached']>=3 else 1
+    print(f'{tid}: '+('prepared and executable' if after['usable'] else 'install finished but the tool is still not executable')+f' (project level {after["level"]})')
+    return 0 if after['usable'] else 1
 def main(p,args):
     if args.prepare:
         ids=[args.prepare] if args.prepare!='auto' else [t for t in REG['tools'] if policy(p,t)=='auto']

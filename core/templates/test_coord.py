@@ -569,6 +569,8 @@ Implemented on branch codex/a/issue-12, commit abc1234, tests green.
 Medium, high confidence: the refund call is not idempotent; evidence in tests/test_cancel.py.
 ## Evidence and tests
 python -m unittest: 14 tests, OK. Reviewer found no High issues.
+## Tools and verification
+python: expected yes, available yes, used yes, executable; graphify: expected no, not used.
 ## Next actions
 Open the PR and ask the user about the refund retry policy.
 ## Decisions requiring authorization
@@ -594,6 +596,11 @@ Retry policy for refunds.
         self.assertIn("Evidence and tests", result.stderr)
         self.assertEqual(json.loads(self.command("report", "list").stdout), [])
         self.assertIn("## Findings", self.command("report", "template").stdout)
+        self.assertIn("## Tools and verification", self.command("report", "template").stdout)
+        without = self.GOOD.replace("## Tools and verification\npython: expected yes, available yes, used yes, executable; graphify: expected no, not used.\n", "")
+        result = self.report(text=without)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Tools and verification", result.stderr)
 
     def test_report_lifecycle_distinguishes_every_state(self):
         rid = self.rid(self.report())
