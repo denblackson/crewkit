@@ -700,6 +700,22 @@ Retry policy for refunds.
             self.assertNotEqual(result.returncode, 0, bad)
             self.assertIn("owner/name", result.stderr)
 
+    def test_duplicate_cycle_and_changed_text_before_decide(self):
+        a = self.rid(self.report())
+        b = self.rid(self.report(agent="frontend", issue=12, title="Twin", text=self.GOOD + "\nTwin.\n"))
+        for rid in (a, b):
+            self.command("report", "read", "first-mate", rid)
+        self.assertEqual(self.command("report", "process", "first-mate", a, "--duplicate-of", b).returncode, 0)
+        cycle = self.command("report", "process", "first-mate", b, "--duplicate-of", a)
+        self.assertNotEqual(cycle.returncode, 0)
+        self.assertIn("canonical", cycle.stderr)
+        c = self.rid(self.report(agent="docs", issue=14, title="Docs", text=self.GOOD + "\nDocs.\n"))
+        self.command("report", "read", "first-mate", c)
+        (self.root / ".ai/claims/reports" / (c + ".md")).write_text(self.GOOD + "\nEdited after reading.\n", encoding="utf-8")
+        self.assertNotEqual(self.command("report", "decide", "first-mate", c, "--decision", "go").returncode, 0)
+        self.assertNotEqual(self.command("report", "process", "first-mate", c, "--duplicate-of", a).returncode, 0)
+        self.assertNotEqual(self.command("report", "decide", "first-mate", a, "--decision", "x" * 1001).returncode, 0)
+
     def entry_state(self, rid):
         return [r["state"] for r in json.loads(self.command("report", "list", "--all").stdout) if r["id"] == rid][0]
 

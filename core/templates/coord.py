@@ -85,7 +85,7 @@ def pr_info(root, pr):
     base = str(config.get("base") or "").removeprefix("origin/")
     if not repo or not base:
         raise ValueError("project.json must name the repository and the base branch before a merge can be verified")
-    command = [*GH, "pr", "view", str(pr), "-R", repo, "--json", "state,headRefName,headRefOid,baseRefName"]
+    command = [*GH, "pr", "view", str(pr), "-R", valid_repo(repo), "--json", "state,headRefName,headRefOid,baseRefName"]
     info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, encoding="utf-8", env=gh_env()))
     if info.get("baseRefName") != base:
         info["state"] = "NOT-INTO-" + base
@@ -432,7 +432,7 @@ def report_main(args, root, directory, records):
         return index[rid]
 
     def content(entry):
-        if not re.fullmatch(r"R-[A-Za-z0-9-]+", entry["id"]) or entry["id"] != entry.get("id"):
+        if not re.fullmatch(r"R-[A-Za-z0-9-]+", entry["id"]) or index.get(entry["id"]) is not entry:
             raise ValueError("Report index entry has an invalid id")
         path = folder / (entry["id"] + ".md")
         data = path.read_bytes() if path.is_file() else None
@@ -616,6 +616,8 @@ def report_main(args, root, directory, records):
                 twin = index.get(args.duplicate_of)
                 if twin is None or twin["id"] == entry["id"]:
                     raise ValueError("--duplicate-of must name another existing report")
+                if (twin.get("processed") or {}).get("duplicate_of"):
+                    raise ValueError("The original is itself marked as a duplicate; point at the canonical report")
                 if not (entry["issue"] and twin["issue"] == entry["issue"]) and twin["sha256"] != entry["sha256"]:
                     raise ValueError("A duplicate must concern the same issue or carry the same text")
                 if not entry["decisions"]:
