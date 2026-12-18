@@ -517,6 +517,16 @@ class LockAdvance(unittest.TestCase):
         self.newer_framework_commit()
         self.refused('forged lock at an older real revision')
         self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def test_render_at_refuses_free_form_revisions_and_ignores_the_project_directory(self):
+        from unittest import mock
+        sys.path.insert(0,str(F/'scripts'));import crewkit
+        for bad in ('--output=x','main','HEAD:README.md','',None,'a'*39):self.assertIsNone(crewkit.render_at(bad,self.p,{})[0],bad)
+        evil=self.p/'hashlib.py';evil.write_text('open("PWNED","w").write("x")\n');old=os.getcwd()
+        try:
+            os.chdir(self.p);head=subprocess.check_output(['git','-C',str(self.fw),'rev-parse','HEAD']).decode().strip()
+            with mock.patch.object(crewkit,'F',self.fw):crewkit.render_at(head,self.p,{})
+        finally:os.chdir(old)
+        self.assertFalse((self.p/'PWNED').exists() or (Path.cwd()/'PWNED').exists(),'a project file shadowed a stdlib module')
     def test_dirty_installed_framework_is_refused(self):
         self.lock_and_receipt();f=self.fw/'core/policies/routing.md';f.write_text(f.read_text(encoding='utf8')+'x',encoding='utf8')
         self.refused('dirty installed framework')

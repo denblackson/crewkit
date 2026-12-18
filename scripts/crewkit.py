@@ -147,16 +147,18 @@ def vault_of(p):
     return base/key,base/key/'current.json'
 def render_at(rev,c,profile):
     """(hashes, None) of the files the framework at git revision rev renders for this profile, or (None, reason)."""
-    s=subprocess.run(['git','-C',F,'archive','--format=tar',rev],capture_output=True)
+    if not isinstance(rev,str) or not re.fullmatch('[0-9a-f]{40}',rev):return None,'revision is not a full commit hash'
+    s=subprocess.run(['git','-C',F,'archive','--format=tar',rev+'^{commit}'],capture_output=True,timeout=120)
     if s.returncode!=0:return None,'revision is not available in the framework repository'
     import io,tarfile
     with tempfile.TemporaryDirectory() as tmp:
         with tarfile.open(fileobj=io.BytesIO(s.stdout)) as tf:tf.extractall(tmp,filter='data')
         code=('import sys,json;sys.path.insert(0,sys.argv[1]+"/scripts");import crewkit;from pathlib import Path\n'
-              'c=Path(sys.argv[2]);prof=json.loads(sys.argv[3])\n'
+              'c=Path(sys.argv[2]);prof=json.loads(sys.stdin.read())\n'
               'print(json.dumps({k:crewkit.sha(v) for k,v in crewkit.render(c,prof).items() if k!=crewkit.LOCK}))')
-        s=subprocess.run([sys.executable,'-c',code,tmp,str(c),json.dumps(profile)],capture_output=True,text=True)
-    return (json.loads(s.stdout),None) if s.returncode==0 else (None,s.stderr.strip()[-80:])
+        try:s=subprocess.run([sys.executable,'-I','-c',code,tmp,str(c)],input=json.dumps(profile),capture_output=True,text=True,cwd=tmp,timeout=120)   # -I and cwd=tmp: nothing from the project directory can be imported
+        except (OSError,subprocess.SubprocessError) as e:return None,str(e)[:80]
+    return (json.loads(s.stdout),None) if s.returncode==0 else (None,re.sub(r'[^ -~]',' ',s.stderr.strip()[-80:]))
 def advanced(p,lock,receipt,profile=None,c=None):
     """A lock that differs from the external receipt is accepted only as a verified step forward: same project, both
     from clean framework revisions, the lock's revision a descendant of the receipt's in the framework repository
