@@ -331,7 +331,7 @@ def check_bootstrap(r,p,lock,deep,desired_fn):
         same=d1 is not None and {k:crewkit.sha(v) for k,v in d1.items()}=={k:crewkit.sha(v) for k,v in d2.items()}
         r.add('BS03','bootstrap',PASS if same else FAIL,'two renders are byte-identical' if same else 'render is not deterministic','deterministic render','differs','Fix nondeterminism in the framework renderer.')
 
-def main(p,project,deep,as_json):
+def main(p,project,deep,as_json,workflow=None):
     home=Path(os.environ.get('CREWKIT_DOCTOR_HOME') or Path.home())
     r=Report()
     lockf=p/crewkit.LOCK
@@ -390,6 +390,9 @@ def main(p,project,deep,as_json):
     check_graph(r,p)
     check_coordination(r,p,profile,deep)
     check_tools(r,profile)
+    import tools
+    if workflow and workflow not in tools.REG['workflows']:r.add('TL09','tools',FAIL,'unknown workflow '+workflow+'; known: '+', '.join(tools.REG['workflows']),'a known workflow','unknown','Use one of the listed workflows, or omit --workflow.')
+    else:tools.check(r,p,profile,deep,workflow)
     check_plugins(r,p,gov,home)
     check_mcp(r,home,deep)
     check_bootstrap(r,p,lock,deep,render)

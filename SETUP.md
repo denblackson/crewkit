@@ -12,6 +12,7 @@ Record a state per item: available (command ran and worked), installed but unava
 - OS: `uname -s` (bash) or `$PSVersionTable.OS` (PowerShell).
 - Provider: you are Codex or Claude Code; note whether you have native subagents.
 - Tools: `git --version`; `python --version` (also try `python3` and `py -3`; need 3.11+); `node --version`; `gh --version` and `gh auth status`; `graphify --version`; Playwright through the project's own tooling; `codex --version`; `claude --version`; MCP servers your client lists (do not assume they are reachable).
+- With Python, `python <framework>/scripts/crewkit.py tools .` lists every tool with its level (configured, installed, discoverable, executable, functional with `--deep`) and the fallback when it is missing. Never describe a tool as verified beyond the level it printed. Missing pinned tools (Graphify, Playwright CLI) are prepared only after the user approves: `tools . --prepare graphify --yes` installs into the framework's own `.venv` or `tools` folder from the lock files, never globally. A project can opt in with `"tools": {"graphify": "auto"}` in `.ai/project.json`.
 
 ## 2. Project
 Ask which repository if it is not obvious. Then `git rev-parse --show-toplevel`, look at manifests (`*.sln`, `package.json`, `pyproject.toml`, `go.mod`, `pom.xml`) and for existing `AGENTS.md`, `CLAUDE.md`, `.claude/`, `.codex/`, `.agents/`, and test and CI setup. Do not scan other repositories or clone anything without permission.

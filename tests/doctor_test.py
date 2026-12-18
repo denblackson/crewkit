@@ -56,6 +56,17 @@ class Doctor(unittest.TestCase):
         self.assertEqual(d['rc'],0,self.fails(d));self.assertEqual(d['summary']['FAIL'],0)
         for c in d['checks']:self.assertEqual(set(c),{'id','component','required','status','evidence','expected','actual','remediation','kind'})
         self.assertEqual(self.st(d,'LK06'),'PASS');self.assertEqual(self.st(d,'FW05'),'PASS')
+    def test_workflow_readiness_is_relative_to_the_workflow(self):
+        base=self.doc();css=self.doc('--workflow','css-only');ui=self.doc('--workflow','ui-smoke')
+        self.assertEqual(css['readiness'],base['readiness'],'a workflow that needs no optional tool changes nothing')
+        self.assertFalse(css['by'].get('TL09'))
+        pw=[c for c in ui['checks'] if c['id'].startswith('TL') and c['evidence'].startswith('playwright-cli')][0]
+        self.assertEqual(pw['status'],'WARN');self.assertIsNone(pw['kind'])
+        self.assertIn('do not claim the UI was exercised',pw['evidence'])
+        self.assertEqual(ui['readiness'],'READY WITH LIMITATIONS');self.assertEqual(ui['rc'],0,'a limitation is not a failure')
+    def test_unknown_workflow_is_a_failure_not_a_silent_ready(self):
+        d=self.doc('--workflow','architeture')
+        self.assertEqual(self.st(d,'TL09'),'FAIL');self.assertEqual(d['readiness'],'BLOCKED');self.assertNotEqual(d['rc'],0)
     def test_missing_required_skill(self):
         shutil.rmtree(self.p/'.agents/skills/crewkit-design')
         d=self.doc();self.assertEqual(self.st(d,'SK01'),'FAIL');self.assertEqual(d['rc'],1)

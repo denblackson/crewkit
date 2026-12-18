@@ -72,7 +72,7 @@ def render(c,profile):
         if profile.get('protected_paths'):add('.claude/settings.json',encode({'permissions':{'ask':['Edit('+('' if x.startswith('**') else '/')+x+')' for x in profile['protected_paths']]}}))
     add('.ai/engineering.md',read(c/'engineering.md') if (c/'engineering.md').exists() else 'Use repository conventions. Confirm unconfigured commands and base before implementation.\n')
     for n in ['WORKFLOW.md','packet.json']:add('.ai/'+n,read(T/n))
-    for n in ['coord.py','test_coord.py','graph.py']:add('.ai/scripts/'+n,read(T/n))
+    for n in ['coord.py','test_coord.py','graph.py','tools.py']:add('.ai/scripts/'+n,read(T/n))
     add('.ai/scripts/bootstrap.py',f"""import os,subprocess,sys
 home=os.environ.get('CREWKIT_HOME') or subprocess.run(['git','config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
 if not home:sys.exit('Set CREWKIT_HOME or run: git config crewkit.home <framework checkout>')
@@ -315,17 +315,23 @@ def run(a):
     prune(vault)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor'])
+    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools'])
     parser.add_argument('root')
     parser.add_argument('--project')
     parser.add_argument('--backup')
     parser.add_argument('--dry-run',action='store_true')
     parser.add_argument('--deep',action='store_true')
     parser.add_argument('--json',action='store_true')
+    parser.add_argument('--workflow')
+    parser.add_argument('--prepare')
+    parser.add_argument('--yes',action='store_true')
     args=parser.parse_args()
     if args.action=='doctor':
         import infra
-        sys.exit(infra.main(Path(args.root).resolve(),args.project,args.deep,args.json))
+        sys.exit(infra.main(Path(args.root).resolve(),args.project,args.deep,args.json,args.workflow))
+    if args.action=='tools':
+        import tools
+        sys.exit(tools.main(Path(args.root).resolve(),args))
     from contextlib import ExitStack
     sys.path.insert(0,str(T))
     from coord import locked

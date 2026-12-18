@@ -316,7 +316,7 @@ def save(path, records):
 
 # Engineering reports between sessions. Full report text lives in .ai/claims/reports/<id>.md (never rewritten), its state in
 # .ai/claims/reports.json, both under the registry lock and next to the claims. A notification only says where to look.
-REPORT_SECTIONS = ("Objective and scope", "Current state", "Findings", "Evidence and tests", "Next actions", "Decisions requiring authorization")
+REPORT_SECTIONS = ("Objective and scope", "Current state", "Findings", "Evidence and tests", "Tools and verification", "Next actions", "Decisions requiring authorization")
 REPORT_TEMPLATE = """# <title>
 Report ID is assigned on create. Source session: <your session slug>. Task or issue: <#N or id>.
 
@@ -327,6 +327,8 @@ Completed work, commits, branches, issues and PRs, exact status.
 Each with severity, confidence, root cause and the evidence for it.
 ## Evidence and tests
 Commands run with exact results, independent review and security findings, file and code references.
+## Tools and verification
+One line per important tool: expected yes/no; available yes/no; used yes/no; level reached (configured, installed, discoverable, executable, functional, agent-verified); result and limits; fallback. "none relevant" when no tool mattered. Name a tool as used only with execution evidence.
 ## Next actions
 Recommended steps, dependencies, blockers, possible duplicates or conflicts, remaining risks and limitations.
 ## Decisions requiring authorization

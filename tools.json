@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "levels": ["configured", "installed", "discoverable", "executable", "functional"],
+  "workflows": {
+    "architecture": "dependency, cross-service, event-flow or authorization impact analysis, large refactors",
+    "ui-smoke": "a UI change that must be exercised in a real browser",
+    "delivery": "push, pull request and CI evidence",
+    "css-only": "styling only, no tool dependency"
+  },
+  "tools": {
+    "python": {"need": "required", "what": "CrewKit scripts, doctor, claims, reports", "fallback": "instruction-driven setup; no deterministic checks"},
+    "git": {"need": "required", "what": "history, worktrees, claims, verified branches", "fallback": "none; CrewKit cannot work without git"},
+    "graphify": {"need": "optional", "what": "offline code graph for dependency analysis", "install": {"lock": "requirements.graphify.lock", "venv": ".venv", "pin": "graphifyy", "size": "about 180 MB"}, "for": {"architecture": "recommended"}, "fallback": "search the source with Grep and Read and name the limit in the report"},
+    "playwright-cli": {"need": "optional", "what": "browser automation for UI smoke tests", "install": {"npm": "tools", "pin": "@playwright/cli", "size": "about 10 MB plus browsers"}, "for": {"ui-smoke": "required"}, "fallback": "use the project's own test tools and do not claim the UI was exercised"},
+    "node": {"need": "optional", "what": "runs playwright-cli and project front-end tools", "for": {"ui-smoke": "required"}, "fallback": "none for browser automation"},
+    "gh": {"need": "optional", "what": "GitHub issues, pull requests and CI status", "for": {"delivery": "required"}, "fallback": "an authenticated GitHub integration, or state the delivery limit"},
+    "claude": {"need": "optional", "what": "Claude Code runtime", "provider": "claude", "fallback": "use the other configured provider"},
+    "codex": {"need": "optional", "what": "Codex runtime", "provider": "codex", "fallback": "use the other configured provider"},
+    "pyyaml": {"need": "test", "what": "adapter parity test only", "install": {"lock": "requirements.test.lock", "venv": ".venv", "pin": "PyYAML", "size": "small"}, "fallback": "parity test is not run"},
+    "rider-mcp": {"need": "optional", "what": "IDE-backed code intelligence", "fallback": "use file and shell tools"}
+  }
+}
