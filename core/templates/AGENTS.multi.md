@@ -1,1 +1,1 @@
-Before starting or resuming issues read .ai/WORKFLOW.md and list shared reservations.
+Before starting or resuming issues read .ai/WORKFLOW.md and list shared reservations. At each milestone (done, blocked, significant finding or decision) write a full report with coord.py report create and send only a short notice; a message alone is not a handoff.

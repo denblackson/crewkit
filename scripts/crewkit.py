@@ -131,6 +131,29 @@ def vault_of(p):
     key=sha((str(p)+str(gd)+str(gd.stat().st_ctime_ns if os.name=='nt' else gd.stat().st_ino)).encode())[:20]
     base=Path(os.environ.get('CREWKIT_BACKUPS') or F/'backups')
     return base/key,base/key/'current.json'
+def advanced(p,lock,receipt):
+    """A lock that differs from the external receipt is accepted only as a verified step forward: same project, both
+    from clean framework revisions, the lock's revision a descendant of the receipt's in the framework repository
+    and every tracked AI file on disk equal to the hash the new lock records. Anything else (hand edits, a downgrade,
+    a dirty framework, local changes) stays an error. Returns a short description, or None."""
+    try:new=json.loads(lock);old=json.loads(receipt)
+    except (TypeError,ValueError):return None
+    if not isinstance(new,dict) or not isinstance(old,dict) or not isinstance(new.get('framework'),dict) or not isinstance(old.get('framework'),dict) or not isinstance(new.get('files'),dict) or not isinstance(old.get('files'),dict) or not new.get('project') or new.get('project')!=old.get('project'):return None
+    n,o=new.get('framework') or {},old.get('framework') or {}
+    nr,orr=n.get('revision'),o.get('revision')
+    if n.get('dirty') or o.get('dirty') or not nr or not orr or nr==orr or not all(re.fullmatch('[0-9a-f]{40}',x) for x in (nr,orr)):return None
+    here=revision()   # the lock must describe the framework that is installed and about to render it, not whatever the lock claims
+    if here['dirty'] or here['revision']!=nr:return None
+    if subprocess.run(['git','-C',F,'merge-base','--is-ancestor',orr,nr],capture_output=True).returncode:return None
+    changed=0
+    for k,h in new['files'].items():
+        try:b=safe(p/k)
+        except (ValueError,OSError):return None
+        if b is None:return None      # a tracked file that is gone is a local change, not a step forward
+        lf=b.replace(b'\r\n',b'\n')
+        if h not in (sha(b),sha(lf),sha(lf.replace(b'\n',b'\r\n'))):return None
+        changed+=old.get('files',{}).get(k)!=h
+    return f'framework {orr[:7]} -> {nr[:7]}, {changed} tracked files changed'
 def prune(vault,keep=3,stale_days=30):
     """Bounded retention after a successful sync: newest valid backups, anything marked with a file
     named keep, never the last valid one. Also drops other backup keys whose checkout is gone or that
@@ -182,6 +205,7 @@ def run(a):
     lock=safe(p/LOCK)
     legacy=safe(p/LEGACY_LOCK) if lock is None else None
     if legacy:lock=legacy
+    step=None
     attach=bool(lock) and not receipt.exists()
     if attach:
         eol={}
@@ -194,7 +218,12 @@ def run(a):
         if a.action!='doctor' and not a.dry_run:
             write(receipt,lock)
             print('attached tracked configuration')
-    else:check(lock==safe(receipt),'lock differs from external receipt, inspect before sync')
+    else:
+        step=None
+        if lock!=safe(receipt):
+            step=advanced(p,lock,safe(receipt))
+            check(step,'lock differs from external receipt, inspect before sync')
+            print('lock is a verified step forward of the receipt:',step)
     old=json.loads(lock) if lock else {}
     if attach:old['files']={k:eol.get(k,h) for k,h in old['files'].items() if (p/k).exists()}
     name=a.project or old.get('project',p.name)
@@ -242,7 +271,9 @@ def run(a):
             if before:scan(before)
             changes[k]=dict(before=sha(before),after=sha(b))
     print(len(changes),'changes')
-    if not changes:return
+    if not changes:
+        if step and not a.dry_run and a.action!='doctor':write(receipt,lock)   # the verified lock becomes the new receipt
+        return
     if a.dry_run:
         print(encode(changes).decode())
         return

@@ -1,3 +1,4 @@
+import hashlib
 from pathlib import Path
 import tempfile,subprocess,sys,json,unittest,os,tomllib
 import atexit,os,shutil,tempfile
@@ -310,6 +311,113 @@ class HandoffRouting(unittest.TestCase):
             subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
             out=json.loads(subprocess.run([sys.executable,A,'doctor',str(p),'--json'],text=True,capture_output=True).stdout)
             self.assertNotEqual(out['readiness'],'BLOCKED')
+class ReportsPolicy(unittest.TestCase):
+    """Cross-session reports: rules, procedure and chat prompts (static; the lifecycle itself is tested in test_coord.py)."""
+    def test_wording(self):
+        r=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        for need in ('# Reports','Multi AI only','reads the whole report before any consequential decision','a delivered notice is never processing'):self.assertIn(need,r)
+        w=(F/'core/templates/WORKFLOW.md').read_text(encoding='utf8')
+        for need in ('# Reports between sessions','report create SOURCE','report notify SOURCE ID --via','--failed','report overview','report read ME ID','report review ID','report decide ME ID','report process ME ID','report ack SOURCE ID','Never treat a delivered message as a processed report'):self.assertIn(need,w)
+        g=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8')
+        self.assertIn('## Reports between chats',g)
+        self.assertEqual(g.count('coord.py report create'),6)      # the section plus five specialist prompts
+        self.assertIn('coord.py report overview',g.split('## 00 - First Mate')[1].split('## 01')[0])
+    def test_nothing_project_specific(self):
+        for f in ('core/templates/coord.py','core/templates/WORKFLOW.md','core/policies/routing.md','CHAT_SETUP_GUIDE.md'):
+            t=(F/f).read_text(encoding='utf8')
+            for bad in ('Courier','courier','C:\\Users','denbl'):self.assertNotIn(bad,t,f)
+class LockAdvance(unittest.TestCase):
+    """A legitimately merged lock update must not strand a checkout whose receipt is one framework step behind."""
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);b=Path(tmp.name)
+        self.fw=b/'fw';subprocess.run(['git','clone','-q','--no-hardlinks',str(F),str(self.fw)],check=True)
+        g=lambda *a:subprocess.run(['git','-C',str(self.fw),'-c','user.name=T','-c','user.email=t@e.invalid',*a],check=True,capture_output=True)
+        self.g=g;g('checkout','-q','--detach','HEAD')
+        self.p=b/'proj';subprocess.run(['git','init','-q',str(self.p)],check=True)
+        self.run_fw('prepare');self.run_fw('bootstrap')
+        self.rev_a=self.rev()
+        (self.fw/'core/policies/routing.md').write_text((self.fw/'core/policies/routing.md').read_text(encoding='utf8')+'\nAn extra sentence.\n',encoding='utf8')
+        g('commit','-qam','framework step')
+        self.rev_b=self.rev()
+    def rev(self):return subprocess.check_output(['git','-C',str(self.fw),'rev-parse','HEAD'],text=True).strip()
+    def run_fw(self,action,*a,fw=None):
+        return subprocess.run([sys.executable,str((fw or self.fw)/'scripts/crewkit.py'),action,str(self.p),*a],text=True,capture_output=True)
+    def receipt(self):
+        out=subprocess.check_output([sys.executable,'-c',"import sys;sys.path.insert(0,sys.argv[1]);import crewkit;from pathlib import Path;print(crewkit.vault_of(Path(sys.argv[2]))[1])",str(self.fw/'scripts'),str(self.p)],text=True).strip()
+        return Path(out)
+    def behind(self):
+        """The state after a merged PR changed the lock and managed files: a checkout whose receipt still holds the old lock."""
+        r=self.receipt();old=r.read_bytes()
+        done=self.run_fw('sync');self.assertEqual(done.returncode,0,done.stderr)
+        r.write_bytes(old)
+    def doctor(self):
+        return json.loads(self.run_fw('doctor','--json').stdout)
+    def test_defect_reproduced_and_fixed(self):
+        self.behind()
+        self.assertEqual(self.rev_a!=self.rev_b,True)
+        d=self.doctor();rc=[c for c in d['checks'] if c['id']=='RC01'][0]
+        self.assertEqual(rc['status'],'WARN');self.assertIn('verified framework step',rc['message'] if 'message' in rc else json.dumps(rc))
+        again=self.run_fw('sync');self.assertEqual(again.returncode,0,again.stderr)
+        self.assertIn('verified step forward',again.stdout)
+        self.assertEqual(self.receipt().read_bytes(),(self.p/'.ai/crewkit.lock.json').read_bytes())
+        self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'PASS')
+        self.assertNotIn('verified step',self.run_fw('sync').stdout)
+    def lock_and_receipt(self):
+        self.behind()
+        return self.p/'.ai/crewkit.lock.json',self.receipt()
+    def refused(self,note):
+        result=self.run_fw('sync')
+        self.assertNotEqual(result.returncode,0,note)
+        self.assertNotEqual(self.receipt().read_bytes(),(self.p/'.ai/crewkit.lock.json').read_bytes(),'the receipt must not follow a refused lock: '+note)
+    def test_malformed_lock_shapes_are_refused(self):
+        lock,r=self.lock_and_receipt();d=json.loads(lock.read_bytes())
+        d['framework']='x';lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+        self.refused('framework as a string')
+        self.assertNotEqual(self.run_fw('doctor').returncode,0)
+    def test_ahead_of_installed_framework_is_refused(self):
+        self.lock_and_receipt();self.g('checkout','-q',self.rev_a)        # the installed framework is older than the lock
+        self.refused('lock ahead of installed framework')
+        self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def test_dirty_installed_framework_is_refused(self):
+        self.lock_and_receipt();f=self.fw/'core/policies/routing.md';f.write_text(f.read_text(encoding='utf8')+'x',encoding='utf8')
+        self.refused('dirty installed framework')
+    def test_deleted_tracked_file_is_refused(self):
+        self.lock_and_receipt();(self.p/'.ai/policies/routing.md').unlink()
+        self.refused('deleted tracked file')
+        self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def test_forged_consistent_lock_is_caught_by_doctor_and_overwritten_by_sync(self):
+        lock,r=self.lock_and_receipt();f=self.p/'.ai/policies/routing.md';canonical=f.read_bytes()
+        f.write_bytes(canonical+b'forged\n')
+        d=json.loads(lock.read_bytes());d['files']['.ai/policies/routing.md']=hashlib.sha256(f.read_bytes()).hexdigest()
+        lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+        failed=[c['id'] for c in self.doctor()['checks'] if c['status']=='FAIL']
+        self.assertTrue(failed,'doctor must fail on a lock that does not equal the render of its revision')
+        self.assertEqual(self.run_fw('sync').returncode,0)
+        self.assertEqual(f.read_bytes(),canonical,'sync re-renders the canonical file over the forged one')
+
+    def test_local_edits_hand_edited_locks_downgrades_and_dirty_locks_are_still_refused(self):
+        for name in ('edited file','edited lock','downgrade','dirty','other project'):
+            with self.subTest(name):
+                self.behind()
+                lock=self.p/'.ai/crewkit.lock.json';original=lock.read_bytes();r=self.receipt();receipt=r.read_bytes()
+                if name=='edited file':
+                    f=self.p/'.ai/policies/routing.md';f.write_bytes(f.read_bytes()+b'local edit\n')
+                elif name=='edited lock':
+                    d=json.loads(original);k=sorted(d['files'])[0];d['files'][k]='0'*64;lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+                elif name=='downgrade':
+                    d=json.loads(original);o=json.loads(receipt);r.write_bytes(original);lock.write_bytes(receipt)    # receipt at B, lock at A
+                elif name=='dirty':
+                    d=json.loads(original);d['framework']['dirty']=True;lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+                else:
+                    d=json.loads(original);d['project']='someone-else';lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+                result=self.run_fw('sync')
+                self.assertNotEqual(result.returncode,0,name)
+                self.assertTrue('differs from external receipt' in result.stderr or 'differ' in result.stderr or 'local change' in result.stderr,result.stderr[-300:])
+                rc=[c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status']
+                self.assertIn(rc,('FAIL','WARN','PASS') if name=='edited file' else ('FAIL',),name)
+                lock.write_bytes(original);r.write_bytes(receipt)
+                if name=='edited file':f.write_bytes(f.read_bytes().replace(b'local edit\n',b''))
+                if name=='downgrade':r.write_bytes(receipt)
 class DeliveryRules(unittest.TestCase):
     """#16 and #17: wording that real sessions followed (static check only; behavior is in the trial evidence)."""
     def test_delivery_policy_wording(self):

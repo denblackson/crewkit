@@ -1,5 +1,6 @@
 """Local shared issue registry. Run with Python 3 from any worktree."""
 import argparse
+import hashlib
 import re
 import contextlib
 import datetime
@@ -67,6 +68,16 @@ def profile(root):
     return json.loads(path.read_bytes()) if path.exists() else {}
 
 
+def valid_repo(repo):
+    if not isinstance(repo, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_][A-Za-z0-9_.-]*", repo):
+        raise ValueError("project.json repository must look like owner/name")
+    return repo
+
+
+def gh_env():
+    return {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
+
+
 def pr_info(root, pr):
     """State of the recorded PR as GitHub reports it, for the repository and base branch named in project.json."""
     config = profile(root)
@@ -74,9 +85,8 @@ def pr_info(root, pr):
     base = str(config.get("base") or "").removeprefix("origin/")
     if not repo or not base:
         raise ValueError("project.json must name the repository and the base branch before a merge can be verified")
-    command = [*GH, "pr", "view", str(pr), "-R", repo, "--json", "state,headRefName,headRefOid,baseRefName"]
-    env = {k: v for k, v in os.environ.items() if k not in ("GH_REPO", "GH_HOST")}
-    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, encoding="utf-8", env=env))
+    command = [*GH, "pr", "view", str(pr), "-R", valid_repo(repo), "--json", "state,headRefName,headRefOid,baseRefName"]
+    info = json.loads(subprocess.check_output(command, cwd=root, timeout=15, text=True, encoding="utf-8", env=gh_env()))
     if info.get("baseRefName") != base:
         info["state"] = "NOT-INTO-" + base
     return info
@@ -304,11 +314,338 @@ def save(path, records):
             tmp.unlink(missing_ok=True)
 
 
+# Engineering reports between sessions. Full report text lives in .ai/claims/reports/<id>.md (never rewritten), its state in
+# .ai/claims/reports.json, both under the registry lock and next to the claims. A notification only says where to look.
+REPORT_SECTIONS = ("Objective and scope", "Current state", "Findings", "Evidence and tests", "Next actions", "Decisions requiring authorization")
+REPORT_TEMPLATE = """# <title>
+Report ID is assigned on create. Source session: <your session slug>. Task or issue: <#N or id>.
+
+## Objective and scope
+## Current state
+Completed work, commits, branches, issues and PRs, exact status.
+## Findings
+Each with severity, confidence, root cause and the evidence for it.
+## Evidence and tests
+Commands run with exact results, independent review and security findings, file and code references.
+## Next actions
+Recommended steps, dependencies, blockers, possible duplicates or conflicts, remaining risks and limitations.
+## Decisions requiring authorization
+What only the user can approve, or "none".
+"""
+
+
+def report_sections(text):
+    """{lowercase heading: body} for the ## sections of a report."""
+    out, name = {}, None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            name = line[3:].strip().casefold()
+            out[name] = ""
+        elif name is not None:
+            out[name] += line + "\n"
+    return out
+
+
+def report_problems(text):
+    sections = report_sections(text)
+    problems = [f"missing section '## {x}'" for x in REPORT_SECTIONS if x.casefold() not in sections]
+    problems += [f"section '## {x}' is empty or a placeholder" for x in REPORT_SECTIONS
+                 if x.casefold() in sections and (len(sections[x.casefold()].strip()) < 12 or sections[x.casefold()].strip().upper() in ("TBD", "TODO"))]
+    return problems
+
+
+def user_open(entry):
+    """A processed report that needs the user stays open until a user-authorized decision follows the processing."""
+    done = entry.get("processed")
+    return bool(done and done.get("needs_user") and not any(d.get("user_authorized") and d["at"] >= done["at"] for d in entry.get("decisions", [])))
+
+
+def report_state(entry):
+    for name, key in (("acknowledged", "ack"), ("processed", "processed"), ("read", "read")):
+        if entry.get(key):
+            return name
+    notes = entry.get("notifications", [])
+    return "notified" if notes and notes[-1].get("ok") else "created"      # the latest attempt decides; earlier ones stay in the history
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def report_commands(commands):
+    r = commands.add_parser("report", help="Engineering reports between sessions")
+    sub = r.add_subparsers(dest="rcmd", required=True)
+    sub.add_parser("template")
+    p = sub.add_parser("create")
+    p.add_argument("agent")
+    p.add_argument("--file", required=True, help="Markdown report with the required sections (see report template)")
+    p.add_argument("--title", required=True)
+    p.add_argument("--issue", type=int, default=0)
+    p.add_argument("--to", default="first-mate", help="Session slug of the coordinator that must read it")
+    p.add_argument("--kind", choices=("completion", "blocked", "finding", "decision"), default="completion")
+    p = sub.add_parser("notify")
+    p.add_argument("agent")
+    p.add_argument("id")
+    p.add_argument("--via", required=True, help="How the notification was sent, for example claude-session-message")
+    p.add_argument("--ref", default="", help="Message id the transport returned")
+    p.add_argument("--failed", action="store_true", help="The notification could not be delivered; the report stays pending for the coordinator")
+    p = sub.add_parser("list")
+    p.add_argument("--state", choices=("created", "notified", "read", "processed", "acknowledged", "pending"))
+    p.add_argument("--all", action="store_true", help="Include superseded reports")
+    p = sub.add_parser("show")
+    p.add_argument("id")
+    p = sub.add_parser("read")
+    p.add_argument("agent")
+    p.add_argument("id")
+    p = sub.add_parser("review")
+    p.add_argument("id")
+    p.add_argument("--gh", action="store_true", help="Also ask GitHub (read only) about the issue and the branch's PRs")
+    p = sub.add_parser("decide")
+    p.add_argument("agent")
+    p.add_argument("id")
+    p.add_argument("--decision", required=True)
+    p.add_argument("--user-authorized", action="store_true", help="The user made or approved this decision")
+    p = sub.add_parser("process")
+    p.add_argument("agent")
+    p.add_argument("id")
+    p.add_argument("--route", default="", help="Where the follow-up work goes")
+    p.add_argument("--duplicate-of", default="")
+    p.add_argument("--needs-user", action="store_true", help="A decision only the user can make is still open")
+    p = sub.add_parser("ack")
+    p.add_argument("agent")
+    p.add_argument("id")
+    p = sub.add_parser("overview")
+    p.add_argument("--stale-hours", type=float, default=24)
+    p.add_argument("--json", action="store_true")
+
+
+def report_main(args, root, directory, records):
+    index_path = directory / "reports.json"
+    folder = directory / "reports"
+
+    def load_index():
+        return load(index_path)
+
+    def entry_for(index, rid):
+        if rid not in index:
+            raise ValueError(f"No report {rid}")
+        return index[rid]
+
+    def content(entry):
+        if not re.fullmatch(r"R-[A-Za-z0-9-]+", entry["id"]) or index.get(entry["id"]) is not entry:
+            raise ValueError("Report index entry has an invalid id")
+        path = folder / (entry["id"] + ".md")
+        data = path.read_bytes() if path.is_file() else None
+        if data is None or hashlib.sha256(data).hexdigest() != entry["sha256"]:
+            raise ValueError(f"The text of report {entry['id']} is missing or was changed after it was created")
+        return data.decode("utf-8")
+
+    def need_recipient(entry, agent):
+        if agent != entry["to"]:
+            raise ValueError(f"Report {entry['id']} is addressed to {entry['to']}, not {agent}")
+
+    def stale(entry, hours):
+        if entry.get("superseded_by"):
+            return True
+        if entry.get("processed"):
+            return False
+        return (now() - datetime.datetime.fromisoformat(entry["created_at"])).total_seconds() > hours * 3600
+
+    def row(e):
+        return dict(id=e["id"], state=report_state(e), kind=e["kind"], issue=e["issue"], agent=e["agent"], to=e["to"], title=e["title"],
+                    created_at=e["created_at"], decisions=len(e.get("decisions", [])), needs_user=user_open(e),
+                    superseded_by=e.get("superseded_by"), duplicate_of=(e.get("processed") or {}).get("duplicate_of"))
+
+    cmd = args.rcmd
+    if cmd == "template":
+        print(REPORT_TEMPLATE)
+        return
+    if cmd in ("list", "show", "review", "overview"):       # lock-free: the index is replaced atomically
+        index = load_index()
+        if cmd == "list":
+            rows = [row(e) for e in index.values() if args.all or not e.get("superseded_by")]
+            if args.state == "pending":
+                rows = [r for r in rows if r["state"] in ("created", "notified")]
+            elif args.state:
+                rows = [r for r in rows if r["state"] == args.state]
+            print(json.dumps(rows, indent=2, ensure_ascii=False))
+        elif cmd == "show":
+            print(json.dumps(entry_for(index, args.id), indent=2, ensure_ascii=False))
+        elif cmd == "review":
+            e = entry_for(index, args.id)
+            same_issue = [row(o) for o in index.values() if o["id"] != e["id"] and e["issue"] and o["issue"] == e["issue"]]
+            same_text = [o["id"] for o in index.values() if o["id"] != e["id"] and o["sha256"] == e["sha256"]]
+            claim = records.get(str(e["issue"]))
+            scopes = claim["scopes"] if claim else (e.get("claim") or {}).get("scopes", [])
+            overlapping = [dict(issue=r["issue"], agent=r["agent"], status=r["status"], scopes=[x for x in r["scopes"] for y in scopes if overlap(x, y)])
+                           for r in records.values() if r["issue"] != e["issue"] and any(overlap(x, y) for x in r["scopes"] for y in scopes)]
+            out = dict(report=row(e), claim=claim, other_reports_same_issue=same_issue, identical_text=same_text, claims_overlapping_scopes=overlapping,
+                       claims_same_issue=[r for r in records.values() if r["issue"] == e["issue"] and r is not claim] if e["issue"] else [])
+            if args.gh:
+                repo = profile(root).get("repository")
+                lookups = {}
+                repo = valid_repo(repo)
+                for name, query in (("issue", ["issue", "view", str(e["issue"]), "--json", "number,title,state,assignees"]),
+                                    ("pull_requests", ["pr", "list", "--head", e["branch"], "--state", "all", "--json", "number,state,url,title"])):
+                    try:
+                        lookups[name] = json.loads(subprocess.check_output([*GH, *query, "-R", repo], cwd=root, timeout=20, text=True, encoding="utf-8", env=gh_env()))
+                    except (OSError, ValueError, subprocess.SubprocessError, TypeError) as error:
+                        lookups[name] = dict(unavailable=str(error)[:200])
+                out["github"] = lookups
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+        else:
+            rows = {r["id"]: r for r in (row(e) for e in index.values())}
+            live = [r for r in rows.values() if not r["superseded_by"]]
+            by_issue = {}
+            for r in live:
+                if r["issue"]:
+                    by_issue.setdefault(r["issue"], set()).add(r["agent"])
+            claims = [dict(issue=c["issue"], agent=c["agent"], status=c["status"], branch=c["branch"], scopes=c["scopes"], pr=c["pr"]) for c in records.values()]
+            claim_agents = {}
+            for c in records.values():
+                claim_agents.setdefault(c["issue"], set()).add(c["agent"])
+            conflicts = [dict(issue=i, sessions=sorted(a | claim_agents.get(i, set()))) for i, a in by_issue.items() if len(a | claim_agents.get(i, set())) > 1]
+            out = dict(
+                claims=claims,
+                reports={s: [r["id"] for r in live if r["state"] == s] for s in ("created", "notified", "read", "processed", "acknowledged")},
+                pending_for_coordinator=[r["id"] for r in live if r["state"] in ("created", "notified")],
+                awaiting_source_ack=[r["id"] for r in live if r["state"] == "processed"],
+                stale=[e["id"] for e in index.values() if stale(e, args.stale_hours)],
+                superseded=[r["id"] for r in rows.values() if r["superseded_by"]],
+                open_user_decisions=[r["id"] for r in live if r["needs_user"]],
+                blocked=[c["issue"] for c in claims if c["status"] == "BLOCKED"] + [r["id"] for r in live if r["kind"] == "blocked" and r["state"] != "acknowledged"],
+                duplicates=[r["id"] for r in rows.values() if r["duplicate_of"]],
+                conflicts=conflicts)
+            if args.json:
+                print(json.dumps(out, indent=2, ensure_ascii=False))
+            else:
+                print(f"Claims: {len(claims)}  " + "  ".join(f"{k}={len(v)}" for k, v in out["reports"].items()))
+                for k in ("pending_for_coordinator", "awaiting_source_ack", "open_user_decisions", "blocked", "stale", "duplicates"):
+                    print(f"{k}: {', '.join(map(str, out[k])) or 'none'}")
+                print("conflicts: " + ("; ".join(f"#{c['issue']} {','.join(c['sessions'])}" for c in conflicts) or "none"))
+        return
+
+    text = None
+    if cmd == "create":                       # read before taking the registry lock, and bounded
+        source = Path(args.file)
+        if not source.is_file() or source.stat().st_size > 1_000_000:
+            raise ValueError("--file must be a regular file of at most 1 MB")
+        text = source.read_text(encoding="utf-8-sig")
+        for label, value in (("title", args.title), ("--to", args.to)):
+            if len(value) > 200:
+                raise ValueError(f"{label} is too long")
+    for label in ("decision", "route", "via", "ref", "duplicate_of"):
+        if len(getattr(args, label, "") or "") > 1000:
+            raise ValueError(f"--{label.replace('_', '-')} is too long")
+    with locked(directory):
+        records = load(directory / "active.json")
+        index = load_index()
+        folder.mkdir(exist_ok=True)
+        if cmd == "create":
+            if not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.to):
+                raise ValueError("Use a lowercase session slug for --to")
+            if args.to == args.agent:
+                raise ValueError("A report must go to another session than its author")
+            if args.issue < 0:
+                raise ValueError("--issue must not be negative")
+            problems = report_problems(text)
+            if problems:
+                raise ValueError("Report is not complete: " + "; ".join(problems) + ". Run 'report template' for the structure")
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            twin = next((e for e in index.values() if e["sha256"] == digest and e["agent"] == args.agent and e["issue"] == args.issue and not e.get("superseded_by")), None)
+            if twin:
+                print(json.dumps(dict(id=twin["id"], duplicate=True, state=report_state(twin))))
+                return
+            rid = f"R-{now().strftime('%Y%m%dT%H%M%S')}-{args.agent}-{args.issue}-{digest[:6]}"
+            claim = records.get(str(args.issue)) if args.issue else None
+            head = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
+            branch = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
+            entry = dict(id=rid, agent=args.agent, to=args.to, issue=args.issue, kind=args.kind, title=args.title, sha256=digest, created_at=now().isoformat(),
+                         branch=branch, head=head, claim=dict(agent=claim["agent"], status=claim["status"], scopes=claim["scopes"], branch=claim["branch"]) if claim else None,
+                         notifications=[], decisions=[])
+            for old in index.values():
+                if (old["agent"] == args.agent and old["issue"] == args.issue and old["title"].casefold() == args.title.casefold() and not old.get("superseded_by")
+                        and not old.get("decisions") and not old.get("processed")):       # a report that already has decisions stays on record
+                    old["superseded_by"] = rid
+                    entry["supersedes"] = old["id"]
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=folder, delete=False) as f:
+                tmp = Path(f.name)
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            try:
+                retrying(lambda: os.replace(tmp, folder / (rid + ".md")))
+            finally:
+                tmp.unlink(missing_ok=True)
+            index[rid] = entry
+            save(index_path, index)
+            audit(directory, event="report-created", id=rid, agent=args.agent, to=args.to, issue=args.issue, sha256=digest)
+            print(json.dumps(dict(id=rid, location=str(folder / (rid + ".md")), to=args.to, state="created")))
+            return
+        entry = entry_for(index, args.id)
+        if cmd == "notify":
+            if args.agent != entry["agent"]:
+                raise ValueError("Only the session that wrote the report records its notification")
+            entry["notifications"].append(dict(at=now().isoformat(), via=args.via, ref=args.ref, ok=not args.failed))
+            event = dict(event="report-notified", id=entry["id"], via=args.via, ok=not args.failed, ref=args.ref)
+        elif cmd == "read":
+            need_recipient(entry, args.agent)
+            text = content(entry)
+            entry["read"] = dict(by=args.agent, at=now().isoformat(), sha256=entry["sha256"])
+            save(index_path, index)
+            audit(directory, event="report-read", id=entry["id"], by=args.agent)
+            print(text)
+            return
+        elif cmd == "decide":
+            need_recipient(entry, args.agent)
+            if not entry.get("read"):
+                raise ValueError("Read the full report (report read) before recording a decision")
+            content(entry)                                          # the stored text must still be the text that was read
+            if entry.get("processed") and not args.user_authorized:
+                raise ValueError("The report is already processed; only the user's answer (--user-authorized) can be added now")
+            entry["decisions"].append(dict(at=now().isoformat(), by=args.agent, text=args.decision, user_authorized=args.user_authorized))
+            event = dict(event="report-decision", id=entry["id"], by=args.agent, user_authorized=args.user_authorized, text=args.decision[:500])
+        elif cmd == "process":
+            need_recipient(entry, args.agent)
+            if not entry.get("read"):
+                raise ValueError("Read the full report (report read) before processing it")
+            content(entry)
+            if entry.get("processed"):
+                raise ValueError("The report is already processed")
+            if args.duplicate_of:
+                twin = index.get(args.duplicate_of)
+                if twin is None or twin["id"] == entry["id"]:
+                    raise ValueError("--duplicate-of must name another existing report")
+                if (twin.get("processed") or {}).get("duplicate_of"):
+                    raise ValueError("The original is itself marked as a duplicate; point at the canonical report")
+                if not (entry["issue"] and twin["issue"] == entry["issue"]) and twin["sha256"] != entry["sha256"]:
+                    raise ValueError("A duplicate must concern the same issue or carry the same text")
+                if not entry["decisions"]:
+                    entry["decisions"].append(dict(at=now().isoformat(), by=args.agent, text=f"Duplicate of {twin['id']}", user_authorized=False))
+            elif not entry["decisions"]:
+                raise ValueError("Record the triage decision first (report decide), or mark it --duplicate-of another report")
+            entry["processed"] = dict(by=args.agent, at=now().isoformat(), route=args.route, duplicate_of=args.duplicate_of, needs_user=args.needs_user)
+            event = dict(event="report-processed", id=entry["id"], by=args.agent, route=args.route, duplicate_of=args.duplicate_of, needs_user=args.needs_user)
+        elif cmd == "ack":
+            if args.agent != entry["agent"]:
+                raise ValueError("Only the source session acknowledges the decision on its report")
+            if not entry.get("processed"):
+                raise ValueError("The report has not been processed yet")
+            if user_open(entry):
+                raise ValueError("A decision only the user can make is still open on this report; record it with report decide --user-authorized")
+            entry["ack"] = dict(by=args.agent, at=now().isoformat())
+            event = dict(event="report-acknowledged", id=entry["id"], by=args.agent)
+        save(index_path, index)
+        audit(directory, **event)
+        print(json.dumps(row(entry)))
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         getattr(stream, "reconfigure", lambda **_: None)(encoding="utf-8", errors="replace")      # paths and branch names are UTF-8 whatever the console code page
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd", required=True)
+    report_commands(commands)
     commands.add_parser("list").add_argument("--verify", action="store_true", help="Add what Git reports for each claim (checked-out branch, dirty state)")
     for action in ("reserve", "update", "release", "worktree", "cleanup", "transfer"):
         p = commands.add_parser(action)
@@ -334,7 +671,9 @@ def main():
             p.add_argument("--force-branch", action="store_true", help="Authorized force delete, only after the plan verified the tip equals the merged PR head")
             p.add_argument("--discard-ignored", action="store_true", help="Authorized: also delete the worktree's Git-ignored local files (settings, packets, secrets) listed in the plan")
     args = parser.parse_args()
-    if args.cmd != "list" and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
+    if args.cmd not in ("list", "report") and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
+        raise ValueError("Use a lowercase session slug")
+    if args.cmd == "report" and getattr(args, "agent", None) and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
         raise ValueError("Use a lowercase session slug")
     root = shared_root()
     if (root / ".ai/claims").resolve() != root / ".ai/claims":
@@ -342,6 +681,8 @@ def main():
     directory = root / ".ai/claims"
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "active.json"
+    if args.cmd == "report":
+        return report_main(args, root, directory, load(path))
     if args.cmd == "list":
         # No lock: the registry is replaced atomically, so a read is always whole, and git work never holds up other agents.
         records = load(path)
