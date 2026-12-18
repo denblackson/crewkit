@@ -310,6 +310,21 @@ class HandoffRouting(unittest.TestCase):
             subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
             out=json.loads(subprocess.run([sys.executable,A,'doctor',str(p),'--json'],text=True,capture_output=True).stdout)
             self.assertNotEqual(out['readiness'],'BLOCKED')
+class ReportsPolicy(unittest.TestCase):
+    """Cross-session reports: rules, procedure and chat prompts (static; the lifecycle itself is tested in test_coord.py)."""
+    def test_wording(self):
+        r=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        for need in ('# Reports','Multi AI only','reads the whole report before any consequential decision','a delivered notice is never processing'):self.assertIn(need,r)
+        w=(F/'core/templates/WORKFLOW.md').read_text(encoding='utf8')
+        for need in ('# Reports between sessions','report create SOURCE','report notify SOURCE ID --via','--failed','report overview','report read ME ID','report review ID','report decide ME ID','report process ME ID','report ack SOURCE ID','Never treat a delivered message as a processed report'):self.assertIn(need,w)
+        g=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8')
+        self.assertIn('## Reports between chats',g)
+        self.assertEqual(g.count('coord.py report create'),6)      # the section plus five specialist prompts
+        self.assertIn('coord.py report overview',g.split('## 00 - First Mate')[1].split('## 01')[0])
+    def test_nothing_project_specific(self):
+        for f in ('core/templates/coord.py','core/templates/WORKFLOW.md','core/policies/routing.md','CHAT_SETUP_GUIDE.md'):
+            t=(F/f).read_text(encoding='utf8')
+            for bad in ('Courier','courier','C:\\Users','denbl'):self.assertNotIn(bad,t,f)
 class LockAdvance(unittest.TestCase):
     """A legitimately merged lock update must not strand a checkout whose receipt is one framework step behind."""
     def setUp(self):

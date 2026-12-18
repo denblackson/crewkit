@@ -559,6 +559,157 @@ class RegistryTest(unittest.TestCase):
         self.assertNotEqual(self.command("update", "codex", "63", "--add-scope", ".ai/policies/delivery.md").returncode, 0)
         self.assertNotEqual(self.command("update", "codex", "63", "--add-scope", ".ai").returncode, 0)
 
+    # Reports between sessions
+    GOOD = """# Backend finished
+## Objective and scope
+Add the cancellation endpoint for issue 12; scope backend/orders.
+## Current state
+Implemented on branch codex/a/issue-12, commit abc1234, tests green.
+## Findings
+Medium, high confidence: the refund call is not idempotent; evidence in tests/test_cancel.py.
+## Evidence and tests
+python -m unittest: 14 tests, OK. Reviewer found no High issues.
+## Next actions
+Open the PR and ask the user about the refund retry policy.
+## Decisions requiring authorization
+Retry policy for refunds.
+"""
+
+    def report(self, agent="backend", issue=12, title="Backend finished", text=None, to="first-mate", kind="completion", cwd=None):
+        f = self.base / f"report-{abs(hash((agent, issue, title, text)))}.md"
+        f.write_text(self.GOOD if text is None else text, encoding="utf-8")
+        return self.command("report", "create", agent, "--file", str(f), "--title", title, "--issue", str(issue), "--to", to, "--kind", kind, cwd=cwd)
+
+    def rid(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)["id"]
+
+    def rentry(self, rid):
+        return json.loads(self.command("report", "show", rid).stdout)
+
+    def test_report_must_carry_evidence_sections(self):
+        self.assertNotEqual(self.report(text="# t\n## Objective and scope\nx\n").returncode, 0)
+        result = self.report(text=self.GOOD.replace("python -m unittest: 14 tests, OK. Reviewer found no High issues.", "TBD"))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Evidence and tests", result.stderr)
+        self.assertEqual(json.loads(self.command("report", "list").stdout), [])
+        self.assertIn("## Findings", self.command("report", "template").stdout)
+
+    def test_report_lifecycle_distinguishes_every_state(self):
+        rid = self.rid(self.report())
+        stored = (self.root / ".ai/claims/reports" / (rid + ".md")).read_text(encoding="utf-8")
+        self.assertEqual(stored, self.GOOD)
+        self.assertEqual(self.rentry(rid)["notifications"], [])
+        state = lambda: json.loads(self.command("report", "list", "--all").stdout)[0]["state"]
+        self.assertEqual(state(), "created")
+        self.assertEqual(self.command("report", "notify", "backend", rid, "--via", "session-message", "--ref", "m1", "--failed").returncode, 0)
+        self.assertEqual(state(), "created")                          # a failed notification is not a delivery
+        self.assertEqual(len(json.loads(self.command("report", "list", "--state", "pending").stdout)), 1)
+        self.assertNotEqual(self.command("report", "notify", "intruder", rid, "--via", "x").returncode, 0)
+        self.assertEqual(self.command("report", "notify", "backend", rid, "--via", "session-message", "--ref", "m2").returncode, 0)
+        self.assertEqual(state(), "notified")                         # delivered is not read
+        for early in (("decide", "first-mate", rid, "--decision", "go"), ("process", "first-mate", rid, "--duplicate-of", rid)):
+            self.assertNotEqual(self.command("report", *early).returncode, 0)
+        self.assertNotEqual(self.command("report", "read", "backend", rid).returncode, 0)        # not the addressee
+        self.assertIn("Objective and scope", self.command("report", "read", "first-mate", rid).stdout)
+        self.assertEqual(state(), "read")
+        self.assertNotEqual(self.command("report", "process", "first-mate", rid).returncode, 0)  # no decision yet
+        self.assertEqual(self.command("report", "decide", "first-mate", rid, "--decision", "Open the PR; ask the user about retries").returncode, 0)
+        self.assertEqual(state(), "read")                             # a decision is not processing
+        self.assertNotEqual(self.command("report", "ack", "backend", rid).returncode, 0)
+        done = self.command("report", "process", "first-mate", rid, "--route", "backend session", "--needs-user")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(state(), "processed")
+        self.assertNotEqual(self.command("report", "ack", "first-mate", rid).returncode, 0)     # only the source acknowledges
+        self.assertEqual(self.command("report", "ack", "backend", rid).returncode, 0)
+        e = self.rentry(rid)
+        self.assertEqual(state(), "acknowledged")
+        self.assertEqual((e["read"]["by"], e["processed"]["by"], e["ack"]["by"], e["decisions"][0]["by"]), ("first-mate", "first-mate", "backend", "first-mate"))
+        lines = [json.loads(x)["event"] for x in (self.root / ".ai/claims/audit.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(lines, ["report-created", "report-notified", "report-notified", "report-read", "report-decision", "report-processed", "report-acknowledged"])
+
+    def test_changed_or_missing_report_text_is_never_processed(self):
+        rid = self.rid(self.report())
+        path = self.root / ".ai/claims/reports" / (rid + ".md")
+        path.write_text(self.GOOD + "\nEdited later.\n", encoding="utf-8")
+        self.assertIn("changed after it was created", self.command("report", "read", "first-mate", rid).stderr)
+        path.unlink()
+        self.assertNotEqual(self.command("report", "read", "first-mate", rid).returncode, 0)
+        self.assertIn(rid, [x["id"] for x in json.loads(self.command("report", "list").stdout)])    # still listed, so it is noticed
+
+    def test_duplicates_and_superseding(self):
+        first = self.rid(self.report())
+        again = json.loads(self.report().stdout)                       # identical retry, for example after a lost reply
+        self.assertEqual((again["id"], again["duplicate"]), (first, True))
+        self.assertEqual(len(json.loads(self.command("report", "list").stdout)), 1)
+        newer = self.rid(self.report(text=self.GOOD + "\nUpdate: PR opened.\n"))                 # same session, issue and title
+        self.assertNotEqual(newer, first)
+        self.assertEqual(self.rentry(first)["superseded_by"], newer)
+        self.assertEqual([x["id"] for x in json.loads(self.command("report", "list").stdout)], [newer])
+        self.assertEqual(len(json.loads(self.command("report", "list", "--all").stdout)), 2)
+        other = self.rid(self.report(agent="frontend", title="Frontend finished"))                 # another session on the same issue
+        review = json.loads(self.command("report", "review", other).stdout)
+        self.assertIn(newer, [x["id"] for x in review["other_reports_same_issue"]])
+        self.assertEqual(review["identical_text"], [first])      # another session sent the same text
+        self.assertEqual(self.command("report", "read", "first-mate", other).returncode, 0)
+        self.command("report", "decide", "first-mate", other, "--decision", "Same work as the backend report")
+        self.assertEqual(self.command("report", "process", "first-mate", other, "--duplicate-of", newer).returncode, 0)
+        self.assertEqual(json.loads(self.command("report", "overview", "--json").stdout)["duplicates"], [other])
+        self.assertNotEqual(self.command("report", "process", "first-mate", other, "--duplicate-of", "R-nope").returncode, 0)
+
+    def test_concurrent_senders(self):
+        workers = []
+        for n in range(6):
+            f = self.base / f"c{n}.md"
+            f.write_text(self.GOOD + f"\nSender {n}.\n", encoding="utf-8")
+            workers.append(subprocess.Popen([sys.executable, self.script, "report", "create", f"s{n}", "--file", str(f), "--title", f"T{n}", "--issue", str(20 + n)],
+                                            cwd=self.root if n % 2 else self.peer, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+        for w in workers:
+            w.communicate(timeout=60)
+        self.assertEqual([w.returncode for w in workers], [0] * 6)
+        rows = json.loads(self.command("report", "list").stdout)
+        self.assertEqual(len({r["id"] for r in rows}), 6)
+        self.assertEqual(len((self.root / ".ai/claims/audit.jsonl").read_text(encoding="utf-8").splitlines()), 6)
+        same = [subprocess.Popen([sys.executable, self.script, "report", "create", "twin", "--file", str(self.base / "c0.md"), "--title", "Twin", "--issue", "40"],
+                                 cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(4)]
+        outs = [json.loads(w.communicate(timeout=60)[0]) for w in same]
+        self.assertEqual(len({o["id"] for o in outs}), 1)
+        self.assertEqual(len([r for r in json.loads(self.command("report", "list").stdout) if r["agent"] == "twin"]), 1)
+
+    def test_recipient_unavailable_report_waits_and_overview_finds_it(self):
+        spec = self.base / "claim.json"
+        spec.write_text(json.dumps([self.entry("backend", 12, "orders")]))
+        self.assertEqual(self.command("reserve", "backend", spec).returncode, 0)
+        rid = self.rid(self.report())
+        self.assertEqual(self.command("report", "notify", "backend", rid, "--via", "session-message", "--failed").returncode, 0)
+        ov = json.loads(self.command("report", "overview", "--json").stdout)
+        self.assertEqual((ov["pending_for_coordinator"], ov["awaiting_source_ack"], ov["conflicts"]), ([rid], [], []))
+        self.assertEqual(ov["claims"][0]["issue"], 12)
+        self.report(agent="frontend", issue=12, title="Frontend finished", text=self.GOOD + "\nFrontend.\n")
+        ov = json.loads(self.command("report", "overview", "--json").stdout)
+        self.assertEqual(ov["conflicts"][0]["sessions"], ["backend", "frontend"])      # two sessions on one issue
+        stale = json.loads((self.root / ".ai/claims/reports.json").read_text(encoding="utf-8"))
+        stale[rid]["created_at"] = "2026-01-01T00:00:00+00:00"
+        (self.root / ".ai/claims/reports.json").write_text(json.dumps(stale))
+        ov = json.loads(self.command("report", "overview", "--json").stdout)
+        self.assertEqual(ov["stale"], [rid])
+        self.assertIn("pending_for_coordinator", self.command("report", "overview").stdout)
+
+    def test_review_finds_overlapping_claims_and_reads_github_read_only(self):
+        spec = self.base / "claims.json"
+        spec.write_text(json.dumps([self.entry("backend", 12, "orders")]))
+        self.assertEqual(self.command("reserve", "backend", spec).returncode, 0)
+        rid = self.rid(self.report())
+        records = json.loads((self.root / ".ai/claims/active.json").read_text(encoding="utf-8"))
+        records["13"] = dict(records["12"], issue=13, agent="other", branch="other/x/issue-13", scopes=["orders/api"], worktree=str(self.base / "o13"))
+        (self.root / ".ai/claims/active.json").write_text(json.dumps(records))
+        self.reply.write_text(json.dumps(dict(number=12, state="OPEN", title="t")))
+        review = json.loads(self.command("report", "review", rid, "--gh").stdout)
+        self.assertEqual(review["claims_overlapping_scopes"][0]["issue"], 13)
+        self.assertEqual(review["github"]["issue"]["state"], "OPEN")
+        self.assertIn("pull_requests", review["github"])
+        self.assertEqual(review["claim"]["agent"], "backend")
+
     def test_the_shipped_script_has_no_gh_override(self):
         source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
         self.assertIn('GH = ["gh"]', source)

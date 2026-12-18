@@ -30,3 +30,6 @@ Use what exists and report what does not. No Graphify: read source with search. 
 
 # Observability
 Off by default and costs nothing. When the user asks for a trace or .ai/project.json has "observe": true, end each substantive step with a short factual Trace: route and rigor, skills actually loaded, agents actually invoked and why, key verification commands and results, coordination transitions, blockers. Mark each constraint as CrewKit policy or the user's instruction. Facts only, no reasoning transcript.
+
+# Reports
+Multi AI only. A session ends each milestone (task done, blocked, significant finding or decision, PR opened or merged) with a full report in the shared registry, then sends a short notice (report id, status, action needed) and not the report. The coordinator reads the whole report before any consequential decision. Delivery, reading, processing and the source's acknowledgement are separate facts; a delivered notice is never processing. Procedure and commands: .ai/WORKFLOW.md.
