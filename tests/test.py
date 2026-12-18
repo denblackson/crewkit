@@ -386,6 +386,21 @@ class ToolInventory(unittest.TestCase):
         self.assertEqual(tools.rider_target('http://127.0.0.1:64342/sse'),('127.0.0.1',64342))
         self.assertEqual(tools.rider_target('http://localhost/sse'),('localhost',80))
         self.assertEqual(tools.rider_target('https://ide.example.com:9000/x')[1],9000)
+    def test_rider_connects_only_to_numeric_loopback(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(tools.socket,'socket') as sock:
+            p=Path(t)
+            with mock.patch.object(tools.Path,'home',return_value=p):
+                for host,address in [('example.invalid',None),('localhost.example.invalid',None),
+                                     ('localhost','127.0.0.1'),('127.0.0.1','127.0.0.1')]:
+                    with self.subTest(host=host):
+                        sock.reset_mock()
+                        url=f'http://{host}:64900/sse'
+                        (p/'.mcp.json').write_text(json.dumps({'mcpServers':{'rider':{'url':url}}}))
+                        tools.inventory(p,only=['rider-mcp'])
+                        if address is None:sock.assert_not_called()
+                        else:sock.return_value.connect.assert_called_once_with((address,64900))
+
     def test_policy_survives_hostile_project_json_shapes(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t);(p/'.ai').mkdir()
@@ -543,6 +558,21 @@ class LockAdvance(unittest.TestCase):
         self.lock_and_receipt();(self.p/'.ai/policies/routing.md').unlink()
         self.refused('deleted tracked file')
         self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def test_head_step_refuses_extra_paths(self):
+        lock,r=self.lock_and_receipt()
+        before=r.read_bytes()
+        k='.ai/policies/local-note.md'
+        f=self.p/k
+        f.write_bytes(b'local note')
+        d=json.loads(lock.read_bytes())
+        d['files'][k]=hashlib.sha256(f.read_bytes()).hexdigest()
+        lock.write_bytes(json.dumps(d).encode())
+        self.assertNotEqual(self.run_fw('sync','--dry-run').returncode,0)
+        self.refused('extra path at installed HEAD')
+        self.assertEqual(f.read_bytes(),b'local note')
+        self.assertEqual(r.read_bytes(),before)
+        self.assertEqual(next(c for c in self.doctor()['checks'] if c['id']=='RC01')['status'],'FAIL')
+
     def test_forged_consistent_lock_is_caught_by_doctor_and_overwritten_by_sync(self):
         lock,r=self.lock_and_receipt();f=self.p/'.ai/policies/routing.md';canonical=f.read_bytes()
         f.write_bytes(canonical+b'forged\n')
