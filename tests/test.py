@@ -418,6 +418,14 @@ class ToolInventory(unittest.TestCase):
                 with mock.patch.dict(os.environ,{'PATH':os.pathsep.join([str(d),'.'])}):
                     self.assertIsNone(tools.exe('gh'),'cwd and relative PATH entries are ignored')
             finally:os.chdir(old)
+    def test_stderr_warnings_do_not_break_entry_point_discovery(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);(p/'.ai/scripts').mkdir(parents=True);(p/'.ai/scripts/graph.py').write_bytes((F/'core/templates/graph.py').read_bytes())
+            warn="warning: unable to access 'C:\\Users\\x/.config/git/ignore': Permission denied"      # seen in the Codex sandbox
+            with mock.patch.object(crewkit,'find_graphify',return_value=Path(sys.executable)),mock.patch.object(tools,'run_split',return_value=(0,'{"status":"fresh"}',warn)):
+                pr=tools.Probe('graphify',p,False);tools.probe_graphify(pr)
+            self.assertIn('discoverable: yes',' '.join(pr.notes));self.assertEqual(pr.level,'executable')
     def test_entry_point_discovery_ignores_inherited_variables(self):
         env=tools.clean_env()
         self.assertFalse([k for k in env if k.startswith('CREWKIT_')])

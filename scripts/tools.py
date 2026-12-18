@@ -18,6 +18,13 @@ def run(cmd,cwd=None,env=None,timeout=60):
         r=subprocess.run(cmd,cwd=cwd or F,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout)
         return r.returncode,(r.stdout+r.stderr).strip()
     except (OSError,subprocess.SubprocessError) as e:return 127,str(e)[:200]
+def run_split(cmd,cwd=None,env=None,timeout=60):
+    """Like run, but keeps stdout apart: a warning on stderr (for example git cannot read a user ignore file) must never corrupt parsed output."""
+    env={**(env or os.environ),'NoDefaultCurrentDirectoryInExePath':'1'}
+    try:
+        r=subprocess.run(cmd,cwd=cwd or F,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout)
+        return r.returncode,r.stdout.strip(),r.stderr.strip()
+    except (OSError,subprocess.SubprocessError) as e:return 127,'',str(e)[:200]
 def venv_python():
     return next((p for p in (F/'.venv/Scripts/python.exe',F/'.venv/bin/python') if p.is_file()),None)
 def pinned(spec,lock=None):
@@ -55,10 +62,10 @@ def probe_graphify(pr):
     if local:
         managed=(pr.p/'.ai/scripts/graph.py').read_bytes().replace(b'\r\n',b'\n')==(F/'core/templates/graph.py').read_bytes()
         if managed:
-            rc,out=run([sys.executable,'-I','.ai/scripts/graph.py','status','--json'],cwd=pr.p,env=clean_env())
+            rc,out,err=run_split([sys.executable,'-I','.ai/scripts/graph.py','status','--json'],cwd=pr.p,env=clean_env())
             try:ok='status' in json.loads(out)
             except ValueError:ok=False
-            pr.step('discoverable',ok,'project entry point from a clean environment' if ok else tidy(out[-90:]))
+            pr.step('discoverable',ok,'project entry point from a clean environment' if ok else tidy((err or out)[-90:]))
         else:pr.step('discoverable',False,'entry point differs from the managed copy; not executed (run sync)')
     else:pr.step('discoverable',bool(g),'framework route only')
     rc,out=run([str(g),'--version']) if g else (127,'')
