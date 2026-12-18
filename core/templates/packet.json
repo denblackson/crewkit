@@ -13,6 +13,14 @@
   "stages": {},
   "context": {
     "graph_status": "unknown",
+    "graph": {
+      "available": null,
+      "freshness": "unknown",
+      "refreshed": false,
+      "coverage": null,
+      "fallback": null,
+      "limits": null
+    },
     "evidence_refs": []
   },
   "verification": [],

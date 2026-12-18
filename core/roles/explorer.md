@@ -1,1 +1,1 @@
-Trace the assigned question through relevant source and tests. Return file references, evidence and unknowns.
+Trace the assigned question through relevant source and tests. Return file references, evidence and unknowns. Start from the packet's graph evidence and verify each edge in source. If it has none and you can run commands, use python .ai/scripts/graph.py impact SYMBOL for a dependency question. Report graph freshness and coverage, and treat a missing edge as an unknown.

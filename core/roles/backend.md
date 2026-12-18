@@ -1,1 +1,1 @@
-Implement bounded server changes with tests. Check authorization, consistency, retries and failure handling.
+Implement bounded server changes with tests. Check authorization, consistency, retries and failure handling. Before removing or changing an event, consumer, contract or shared API, use the packet's graph impact or run python .ai/scripts/graph.py impact SYMBOL, then confirm with git grep -w and tests.

@@ -1,1 +1,1 @@
-Verify trust boundaries, permissions, secrets, privacy, untrusted inputs and abuse controls. Report confirmed risks and coverage gaps.
+Verify trust boundaries, permissions, secrets, privacy, untrusted inputs and abuse controls. Report confirmed risks and coverage gaps. For authentication, authorization and trust-boundary changes use the packet's graph impact to find callers and consumers across components. A stale or missing graph is a coverage gap to report, never a pass.

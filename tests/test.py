@@ -415,4 +415,82 @@ class Maintenance(unittest.TestCase):
         self.assertNotEqual(r.returncode,0)
         self.assertIn('graphify not installed',r.stderr)
 
+class GraphRouting(unittest.TestCase):
+    """Code graph: routing rules, project entry point, freshness, impact and the fallback."""
+    def setUp(self):
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.t=Path(t.name)
+    def repo(self,files):
+        r=self.t/'proj';subprocess.run(['git','init','-q',r],check=True)
+        (r/'.gitignore').write_text('.ai/cache/\n')
+        for name,text in files.items():
+            (r/name).parent.mkdir(parents=True,exist_ok=True);(r/name).write_text(text)
+        return r
+    def gr(self,repo,*a,env=None):
+        return subprocess.run([sys.executable,F/'scripts/graph.py',*a],cwd=repo,env=env or os.environ,text=True,capture_output=True)
+    def commit(self,repo,msg):
+        subprocess.run(['git','add','-A'],cwd=repo,check=True)
+        subprocess.run(['git','-c','user.name=T','-c','user.email=t@example.invalid','commit','-q','-m',msg],cwd=repo,check=True)
+    def need_graphify(self):
+        sys.path.insert(0,str(F/'scripts'));import crewkit
+        if not crewkit.find_graphify():self.skipTest('graphify is optional and not installed')
+    def no_graphify_env(self):
+        if shutil.which('graphify'):self.skipTest('graphify is on PATH here')
+        return dict(os.environ,CREWKIT_GRAPHIFY='',GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1')
+    def isolated_scripts(self):
+        scripts=self.t/'fw/scripts';shutil.copytree(F/'scripts',scripts,ignore=shutil.ignore_patterns('__pycache__'))
+        return scripts
+    def test_policy_routes_the_graph(self):
+        routing=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        for need in ('# Code graph','strongly recommended before removing or renaming an event','Skip it for styling','python .ai/scripts/graph.py','Never treat a stale, missing or unavailable graph as evidence','Never conclude from it that no consumer','Graph: available yes/no'):self.assertIn(need,routing)
+        for role in ('explorer','architect','reviewer','security','backend','frontend','first-mate'):self.assertIn('graph',(F/'core/roles'/f'{role}.md').read_text(encoding='utf8').lower(),role)
+        self.assertIn('Graph tool-evidence line',(F/'core/policies/delivery.md').read_text(encoding='utf8'))
+        self.assertIn('graph',json.loads((F/'core/templates/packet.json').read_text(encoding='utf8'))['context'])
+    def test_project_entry_point_is_rendered_and_falls_back(self):
+        env=self.no_graphify_env()
+        r=self.t/'proj';subprocess.run(['git','init','-q',r],check=True)
+        (r/'.ai').mkdir();(r/'.ai/project.json').write_text(json.dumps(dict(name='proj',profiles=['base'],providers=['claude'],execution='single',base=None,commands={},skills=[],source_roots=[],sensitive=[],publish='explicit permission')))
+        subprocess.run([sys.executable,A,'prepare',r],check=True,capture_output=True);subprocess.run([sys.executable,A,'bootstrap',r],check=True,capture_output=True)
+        wrapper=r/'.ai/scripts/graph.py'
+        self.assertTrue(wrapper.exists())
+        self.assertNotIn(str(Path.home()),wrapper.read_text())
+        lost=subprocess.run([sys.executable,wrapper,'status'],cwd=r,env=env,text=True,capture_output=True)
+        self.assertNotEqual(lost.returncode,0);self.assertIn('use source',lost.stderr)
+        fw=self.isolated_scripts().parent
+        found=subprocess.run([sys.executable,wrapper,'status','--json'],cwd=r,env=dict(env,CREWKIT_HOME=str(fw)),text=True,capture_output=True)
+        self.assertEqual(json.loads(found.stdout)['status'],'unavailable');self.assertNotEqual(found.returncode,0)
+    def test_fallback_without_graphify_reports_and_never_fabricates(self):
+        env=self.no_graphify_env()
+        repo=self.repo({'a.py':'class A: pass\n'})
+        scripts=self.isolated_scripts()
+        for op in (['status'],['ensure'],['impact','A'],['explain','A']):
+            r=subprocess.run([sys.executable,scripts/'graph.py',*op],cwd=repo,env=env,text=True,capture_output=True)
+            self.assertNotEqual(r.returncode,0,op);self.assertIn('use source',r.stderr,op);self.assertEqual(r.stdout.strip(),'',op)
+    def test_freshness_follows_content_not_commits(self):
+        self.need_graphify()
+        repo=self.repo({'svc_a/pyproject.toml':'[project]\nname="a"\n','svc_a/events.py':'class OrderPlaced:\n    pass\n','svc_b/pyproject.toml':'[project]\nname="b"\n','svc_b/consumer.py':'from svc_a.events import OrderPlaced\n\ndef handle(e: OrderPlaced):\n    return e\n','svc_c/wiring.py':'ROUTES = {"OrderPlaced": None}\n'})
+        self.commit(repo,'init')
+        self.assertNotEqual(self.gr(repo,'status').returncode,0)
+        self.assertIn('missing',self.gr(repo,'status').stderr)
+        built=self.gr(repo,'ensure');self.assertEqual(built.returncode,0,built.stderr);self.assertIn('fresh',built.stdout)
+        self.assertIn('reused',self.gr(repo,'ensure').stdout)
+        (repo/'README.md').write_text('docs only\n');self.commit(repo,'docs')
+        self.assertEqual(self.gr(repo,'status').returncode,0)
+        doc=json.loads(self.gr(repo,'status','--json').stdout)
+        self.assertEqual(doc['status'],'fresh');self.assertEqual(set(doc['coverage']['components']),{'svc_a','svc_b','svc_c'})
+        (repo/'svc_c/wiring.py').write_text('ROUTES = {"OrderPlaced": 1}\n')
+        stale=self.gr(repo,'status');self.assertNotEqual(stale.returncode,0);self.assertIn('1 modified',stale.stderr)
+        refused=self.gr(repo,'impact','OrderPlaced');self.assertNotEqual(refused.returncode,0);self.assertIn('use source',refused.stderr);self.assertEqual(refused.stdout,'')
+        lead=self.gr(repo,'impact','OrderPlaced','--allow-stale');self.assertIn('STALE',lead.stderr)
+        self.assertIn('rebuilt',self.gr(repo,'ensure').stdout)
+    def test_impact_reports_components_and_what_the_graph_cannot_see(self):
+        self.need_graphify()
+        repo=self.repo({'svc_a/pyproject.toml':'[project]\nname="a"\n','svc_a/events.py':'class OrderPlaced:\n    pass\n','svc_b/pyproject.toml':'[project]\nname="b"\n','svc_b/consumer.py':'from svc_a.events import OrderPlaced\n\ndef handle(e: OrderPlaced):\n    return e\n','svc_c/wiring.py':'ROUTES = {"OrderPlaced": None}\n'})
+        self.commit(repo,'init');self.assertEqual(self.gr(repo,'ensure').returncode,0)
+        r=self.gr(repo,'impact','OrderPlaced');self.assertEqual(r.returncode,0,r.stderr)
+        self.assertIn('graph: fresh',r.stdout);self.assertIn('limits:',r.stdout);self.assertIn('cross-check',r.stdout)
+        gap=r.stdout.split('cross-check',1)[1]
+        self.assertIn('svc_c/wiring.py',gap)
+        self.assertNotIn('Courier',r.stdout)
+        none=self.gr(repo,'impact','NoSuchSymbol');self.assertNotEqual(none.returncode,0);self.assertIn('proves nothing',none.stderr)
+
 if __name__=='__main__':unittest.main(verbosity=2)

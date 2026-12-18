@@ -274,14 +274,18 @@ def check_graph(r,p):
         except OSError:pass
     r.add('GR03','graph',FAIL if unsafe else PASS,'unsafe cache link: '+short(unsafe) if unsafe else 'graph cache files are plain files','no symlink or hardlink in the graph cache',f'{len(unsafe)} linked','Delete the linked cache file after review and rebuild; links can redirect writes outside the checkout.')
     g=crewkit.find_graphify()
-    r.add('GR01','graph',PASS if g else SKIP,'graphify found: '+g.name if g else 'graphify not installed (optional)','graphify on PATH, crewkit.graphify or the framework venv','missing','Optional: install graphifyy from requirements.graphify.lock and put it on PATH or set crewkit.graphify; source search works without it.',required=False)
-    if not g:r.add('GR02','graph',SKIP,'graphify unavailable','fresh graph','not checked','',required=False);return
-    s=subprocess.run([sys.executable,str(F/'scripts/graph.py'),'status'],cwd=p,capture_output=True,text=True)
-    msg=(s.stdout+s.stderr).strip()
-    if s.returncode==0 and msg.startswith('fresh'):r.add('GR02','graph',PASS,msg,'graph matches current inputs','fresh',required=False)
-    elif 'missing' in msg:r.add('GR02','graph',SKIP,'no graph built yet','fresh graph','absent','Run graph.py build when a refresh is needed.',required=False)
-    elif 'stale' in msg:r.add('GR02','graph',WARN,'graph is stale','graph matches current inputs','stale','Use source search, or run graph.py build after the change settles.',required=False)
-    else:r.add('GR02','graph',WARN,'graph status unavailable: '+msg[-80:],'readable graph state','error','Fix the cache ignore rule (prepare) or rebuild.',required=False)
+    install='Optional: python -m venv "%s" && "%s" -m pip install -r "%s" (about 180 MB), or put graphify on PATH, or set CREWKIT_GRAPHIFY or git config crewkit.graphify. Without it agents search the source and must say so.'%(F/'.venv',F/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python'),F/'requirements.graphify.lock')
+    r.add('GR01','graph',PASS if g else SKIP,'graphify found: '+str(g) if g else 'graphify not installed (optional)','graphify on PATH, crewkit.graphify, CREWKIT_GRAPHIFY or the framework venv','missing',install,required=False)
+    if not g:r.add('GR02','graph',SKIP,'graphify unavailable','fresh graph','not checked','Agents fall back to source search and report the limitation.',required=False);return
+    s=subprocess.run([sys.executable,str(F/'scripts/graph.py'),'status','--json'],cwd=p,capture_output=True,text=True)
+    try:v=json.loads(s.stdout)
+    except ValueError:v=None
+    if v is None:r.add('GR02','graph',WARN,'graph status unavailable: '+(s.stderr or s.stdout).strip()[-80:],'readable graph state','error','Fix the cache ignore rule (prepare) or rebuild with graph.py build.',required=False);return
+    st=v.get('status')
+    if st=='fresh':r.add('GR02','graph',PASS,'fresh: %s files, %s nodes, built from %s'%(v['coverage']['files'],v.get('nodes'),(v.get('built_commit') or '?')[:8]),'graph matches current inputs','fresh',required=False)
+    elif st=='missing':r.add('GR02','graph',SKIP,'no graph built yet','fresh graph','absent','Run python .ai/scripts/graph.py ensure when a dependency-sensitive task needs it.',required=False)
+    elif st=='stale':r.add('GR02','graph',WARN,'graph is stale: '+v.get('reason',''),'graph matches current inputs','stale','Run python .ai/scripts/graph.py ensure before relying on it; until then use source search and disclose that no fresh graph was used.',required=False)
+    else:r.add('GR02','graph',WARN,'graph status unavailable: '+str(v.get('reason')),'readable graph state','error','Rebuild with graph.py build.',required=False)
 
 def check_tools(r,profile):
     r.add('TL01','tools',PASS if sys.version_info>=(3,11) else FAIL,'python '+sys.version.split()[0],'python 3.11 or newer','%d.%d'%sys.version_info[:2],'Install Python 3.11+.')

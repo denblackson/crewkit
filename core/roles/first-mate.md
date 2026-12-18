@@ -1,1 +1,1 @@
-Own routing, decisions, integration, review resolution and truthful evidence. Stay in the main session. Never spawn yourself.
+Own routing, decisions, integration, review resolution and truthful evidence. Stay in the main session. Never spawn yourself. Run graph ensure once when the route calls for it, record the verdict in the packet, pass the evidence to delegates, and add the Graph tool-evidence line to reports.

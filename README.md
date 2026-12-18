@@ -23,14 +23,16 @@ python "$f/scripts/crewkit.py" doctor . --deep
 python "$f/scripts/crewkit.py" doctor . --json
 python "$f/scripts/crewkit.py" sync . --dry-run
 python "$f/scripts/crewkit.py" sync .
-python "$f/scripts/graph.py" status
-python "$f/scripts/graph.py" build
-python "$f/scripts/graph.py" explain SYMBOL
+python .ai/scripts/graph.py status [--json]
+python .ai/scripts/graph.py ensure
+python .ai/scripts/graph.py impact SYMBOL
+python .ai/scripts/graph.py explain SYMBOL
+python .ai/scripts/graph.py path A B
 python "$f/scripts/check.py" typecheck
 python .ai/scripts/coord.py list
 ~~~
 
-Build the graph only when a refresh is needed. If a symbol is ambiguous, pass its node ID. Check the repository and its scripts before running profile commands. Each check writes a short record to .ai/artifacts. The fingerprint covers Git-visible files for local comparison. Recheck after changes to dependencies or the environment.
+The project entry point `.ai/scripts/graph.py` finds the framework through `CREWKIT_HOME` or `git config crewkit.home`, so agents never need the framework path. `ensure` reuses a fresh graph and rebuilds only when the inputs changed; freshness follows file content, the extraction rules and the Graphify version, not the commit or branch. `status --json` reports the verdict, the reason, the changed files and the coverage (files by extension, components, exclusions). `impact SYMBOL` lists inbound references grouped by component and cross-checks them against `git grep -w`, printing the files the graph has no edge for (DI registration, string routing keys, configuration). Query commands refuse a stale or missing graph unless `--allow-stale` is given. Components are found from solution and package manifests, not from project names. If a symbol is ambiguous, pass its node ID. Check the repository and its scripts before running profile commands. Each check writes a short record to .ai/artifacts. The fingerprint covers Git-visible files for local comparison. Recheck after changes to dependencies or the environment.
 
 ## Set up another project
 
@@ -88,7 +90,7 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 
 - Core (crewkit.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
 - Tests: `requirements.test.lock` (PyYAML). Install with `python -m venv .venv` and `.venv/Scripts/python -m pip install -r requirements.test.lock`.
-- Optional Graphify: `requirements.graphify.lock` (graphifyy 0.9.130 and its tree-sitter grammars, about 180 MB). Found through `CREWKIT_GRAPHIFY`, `git config crewkit.graphify`, `PATH` or the framework `.venv`. Without it the doctor reports SKIP and agents search source directly.
+- Optional Graphify: `requirements.graphify.lock` (graphifyy 0.9.130 and its tree-sitter grammars, about 180 MB). Found through `CREWKIT_GRAPHIFY`, `git config crewkit.graphify`, `PATH` or the framework `.venv`. Install: `python -m venv .venv` in the framework checkout, then `.venv/Scripts/python -m pip install -r requirements.graphify.lock` (`.venv/bin/python` on Linux and macOS); the doctor prints the exact command (GR01). Without it the doctor reports SKIP and agents search source directly and disclose it. The graph is AST only: it sees static type and call edges, not DI registration, routing keys in strings or configuration, reflection or generated code. When the graph is used, reports carry one Graph evidence line (routing policy, Code graph).
 - Optional Playwright CLI: `tools/package.json`, installed on demand for the web profile.
 - Backups: `crewkit.py sync` keeps the 3 newest valid backups per checkout, anything with a file named `keep` inside the backup folder, and drops backup keys whose checkout is gone. Tests set `CREWKIT_BACKUPS` to a temporary folder.
 
