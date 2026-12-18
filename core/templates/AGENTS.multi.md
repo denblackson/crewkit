@@ -1,1 +1,1 @@
-Before starting or resuming issues read .ai/WORKFLOW.md and list shared reservations. At each milestone (done, blocked, significant finding or decision) write a full report with coord.py report create and send only a short notice; a message alone is not a handoff.
+Before starting or resuming issues read .ai/WORKFLOW.md and list shared reservations. Follow .ai/WORKFLOW.md for completion-only reporting. Send First Mate one notice for one final report per completed assignment. Keep progress and lifecycle updates local. Escalate only as specified in routing.md.

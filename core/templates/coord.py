@@ -554,7 +554,13 @@ def report_main(args, root, directory, records):
             if problems:
                 raise ValueError("Report is not complete: " + "; ".join(problems) + ". Run 'report template' for the structure")
             digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-            twin = next((e for e in index.values() if e["sha256"] == digest and e["agent"] == args.agent and e["issue"] == args.issue and not e.get("superseded_by")), None)
+            # A stable completion title survives a restart even if the evidence was reworded.
+            # Ordinary titles keep the existing correction and supersession rules.
+            final = args.kind == "completion" and args.title.startswith("completion/") and len(args.title) > len("completion/")
+            twin = next((e for e in index.values()
+                         if e["agent"] == args.agent and e["issue"] == args.issue and not e.get("superseded_by")
+                         and (e["sha256"] == digest or
+                              (final and e["kind"] == args.kind and e["title"] == args.title and e["to"] == args.to))), None)
             if twin:
                 print(json.dumps(dict(id=twin["id"], duplicate=True, state=report_state(twin))))
                 return
@@ -588,6 +594,12 @@ def report_main(args, root, directory, records):
         if cmd == "notify":
             if args.agent != entry["agent"]:
                 raise ValueError("Only the session that wrote the report records its notification")
+            # A transport receipt can be replayed after a restart. Keep explicit failure corrections.
+            last = entry["notifications"][-1] if entry["notifications"] else None
+            if (last and last["ok"] and not args.failed and last["via"] == args.via
+                    and last.get("ref") == args.ref):
+                print(json.dumps(row(entry)))
+                return
             entry["notifications"].append(dict(at=now().isoformat(), via=args.via, ref=args.ref, ok=not args.failed))
             event = dict(event="report-notified", id=entry["id"], via=args.via, ok=not args.failed, ref=args.ref)
         elif cmd == "read":

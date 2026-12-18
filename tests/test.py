@@ -441,7 +441,16 @@ class ReportsPolicy(unittest.TestCase):
         self.assertIn('## Reports between chats',g)
         r2=(F/'core/policies/routing.md').read_text(encoding='utf8')
         for need in ('# Tools','python .ai/scripts/tools.py --workflow NAME','agent-verified level exists only when a real provider session used the tool','one line per important tool','Name a tool as used only with execution evidence'):self.assertIn(need,r2)
-        self.assertEqual(g.count('coord.py report create'),6)      # the section plus five specialist prompts
+        agents=(F/'core/templates/AGENTS.multi.md').read_text(encoding='utf8')
+        for doc in (r,w,g,agents):
+            self.assertNotIn('each milestone',doc.lower())
+            self.assertNotIn('tell the source',doc.lower())
+            self.assertIn('one notice',doc.lower())
+        for scenario in ('Intermediate milestones','partial audits','routine test results','PR creation alone',
+                         'concise escalation only','no report and no notice','no lifecycle messages',
+                         'report list --all','report show ID','never resend'):
+            self.assertIn(scenario,w)
+        self.assertEqual(g.count('Follow the completion-only rule'),5)
         self.assertIn('coord.py report overview',g.split('## 00 - First Mate')[1].split('## 01')[0])
     def test_nothing_project_specific(self):
         for f in ('core/templates/coord.py','core/templates/WORKFLOW.md','core/policies/routing.md','CHAT_SETUP_GUIDE.md'):
