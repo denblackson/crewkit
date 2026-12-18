@@ -120,7 +120,7 @@ def which_outside_cwd(name):
     """PATH lookup that never returns a file from the current directory or from a relative PATH entry. On Windows the
     stock lookup can pick a graphify.exe planted at the checkout root, and discovery would run it."""
     here=Path.cwd().resolve()
-    exts=['']+([e.lower() for e in os.environ.get('PATHEXT','.EXE;.BAT;.CMD').split(';') if e] if os.name=='nt' else [])
+    exts=[e.lower() for e in os.environ.get('PATHEXT','.EXE;.BAT;.CMD').split(';') if e] if os.name=='nt' else ['']
     for d in os.environ.get('PATH','').split(os.pathsep):
         if not d or not Path(d).is_absolute():continue
         try:
@@ -134,7 +134,7 @@ def find_graphify():
     """Optional tool: CREWKIT_GRAPHIFY, then git config crewkit.graphify, then PATH, then the framework venv."""
     cfg=os.environ.get('CREWKIT_GRAPHIFY') or subprocess.run(['git','config','--get','crewkit.graphify'],capture_output=True,text=True).stdout.strip()
     for c in [cfg,which_outside_cwd('graphify'),str(F/'.venv/Scripts/graphify.exe'),str(F/'.venv/bin/graphify')]:
-        if c and Path(c).is_file():
+        if c and Path(c).is_absolute() and Path(c).is_file():
             try:
                 if os.environ.get('CREWKIT_GRAPHIFY_UNCHECKED') or subprocess.run([c,'--version'],capture_output=True,timeout=30).returncode==0:return Path(c)
             except (OSError,subprocess.SubprocessError):pass

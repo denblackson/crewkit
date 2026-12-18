@@ -426,7 +426,7 @@ class GraphRouting(unittest.TestCase):
             (r/name).parent.mkdir(parents=True,exist_ok=True);(r/name).write_text(text,encoding='utf-8')
         return r
     def gr(self,repo,*a,env=None):
-        return subprocess.run([sys.executable,F/'scripts/graph.py',*a],cwd=repo,env=env or os.environ,text=True,capture_output=True)
+        return subprocess.run([sys.executable,F/'scripts/graph.py',*a],cwd=repo,env=env or os.environ,text=True,encoding='utf-8',errors='replace',capture_output=True)
     def commit(self,repo,msg):
         subprocess.run(['git','add','-A'],cwd=repo,check=True)
         subprocess.run(['git','-c','user.name=T','-c','user.email=t@example.invalid','commit','-q','-m',msg],cwd=repo,check=True)
