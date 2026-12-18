@@ -352,7 +352,8 @@ def report_state(entry):
     for name, key in (("acknowledged", "ack"), ("processed", "processed"), ("read", "read")):
         if entry.get(key):
             return name
-    return "notified" if any(n.get("ok") for n in entry.get("notifications", [])) else "created"
+    notes = entry.get("notifications", [])
+    return "notified" if notes and notes[-1].get("ok") else "created"      # the latest attempt decides; earlier ones stay in the history
 
 
 def now():

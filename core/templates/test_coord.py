@@ -608,6 +608,10 @@ Retry policy for refunds.
         self.assertNotEqual(self.command("report", "notify", "intruder", rid, "--via", "x").returncode, 0)
         self.assertEqual(self.command("report", "notify", "backend", rid, "--via", "session-message", "--ref", "m2").returncode, 0)
         self.assertEqual(state(), "notified")                         # delivered is not read
+        self.assertEqual(self.command("report", "notify", "backend", rid, "--via", "session-message", "--failed").returncode, 0)
+        self.assertEqual(state(), "created")                          # a later failure correction wins over an earlier mistaken success
+        self.assertEqual(self.command("report", "notify", "backend", rid, "--via", "session-message", "--ref", "m3").returncode, 0)
+        self.assertEqual(state(), "notified")
         for early in (("decide", "first-mate", rid, "--decision", "go"), ("process", "first-mate", rid, "--duplicate-of", rid)):
             self.assertNotEqual(self.command("report", *early).returncode, 0)
         self.assertNotEqual(self.command("report", "read", "backend", rid).returncode, 0)        # not the addressee
@@ -626,7 +630,7 @@ Retry policy for refunds.
         self.assertEqual(state(), "acknowledged")
         self.assertEqual((e["read"]["by"], e["processed"]["by"], e["ack"]["by"], e["decisions"][0]["by"]), ("first-mate", "first-mate", "backend", "first-mate"))
         lines = [json.loads(x)["event"] for x in (self.root / ".ai/claims/audit.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(lines, ["report-created", "report-notified", "report-notified", "report-read", "report-decision", "report-processed", "report-acknowledged"])
+        self.assertEqual(lines, ["report-created", "report-notified", "report-notified", "report-notified", "report-notified", "report-read", "report-decision", "report-processed", "report-acknowledged"])
 
     def test_changed_or_missing_report_text_is_never_processed(self):
         rid = self.rid(self.report())
