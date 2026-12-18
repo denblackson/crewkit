@@ -499,6 +499,24 @@ class LockAdvance(unittest.TestCase):
         self.lock_and_receipt();self.g('checkout','-q',self.rev_a)        # the installed framework is older than the lock
         self.refused('lock ahead of installed framework')
         self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def newer_framework_commit(self):
+        f=self.fw/'core/policies/routing.md';f.write_text(f.read_text(encoding='utf8')+'\nA later framework sentence.\n',encoding='utf8')
+        self.g('commit','-qam','later framework step')
+    def test_lock_from_an_older_framework_revision_is_accepted_when_it_reproduces(self):
+        lock,r=self.lock_and_receipt()          # lock rendered at B, receipt still at A
+        self.newer_framework_commit()           # the installed framework is now C, newer than the lock
+        self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'WARN')
+        result=self.run_fw('sync');self.assertEqual(result.returncode,0,result.stderr);self.assertIn('verified step forward',result.stdout)
+        self.assertIn('A later framework sentence',(self.p/'.ai/policies/routing.md').read_text(encoding='utf8'),'sync then brings the files to the installed revision')
+        self.assertEqual(self.run_fw('sync').stdout.strip().splitlines()[0],'0 changes')
+    def test_forged_lock_naming_an_older_real_revision_is_refused(self):
+        lock,r=self.lock_and_receipt();f=self.p/'.ai/policies/routing.md'
+        f.write_bytes(f.read_bytes()+b'forged\n')
+        d=json.loads(lock.read_bytes());d['files']['.ai/policies/routing.md']=hashlib.sha256(f.read_bytes()).hexdigest()
+        lock.write_bytes((json.dumps(d,indent=2,sort_keys=True)+'\n').encode())
+        self.newer_framework_commit()
+        self.refused('forged lock at an older real revision')
+        self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
     def test_dirty_installed_framework_is_refused(self):
         self.lock_and_receipt();f=self.fw/'core/policies/routing.md';f.write_text(f.read_text(encoding='utf8')+'x',encoding='utf8')
         self.refused('dirty installed framework')

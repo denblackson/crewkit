@@ -67,17 +67,9 @@ def check_installed_revision(r,lock,name,profile,c):
     def skip(why,fix=''):r.add('LK06','lock',SKIP,why,'lock equals the installed revision render','not verified',fix)
     if not rev:return skip('no installed revision recorded','Run sync to record it.')
     if fw.get('dirty'):return skip('installed from a dirty framework, so the revision cannot reproduce the files','Commit the framework, then run sync.')
-    s=subprocess.run(['git','-C',str(F),'archive','--format=tar',rev],capture_output=True)
-    if s.returncode!=0:return skip('installed revision is not available in the framework repository')
-    import io,tarfile,tempfile
-    with tempfile.TemporaryDirectory() as tmp:
-        with tarfile.open(fileobj=io.BytesIO(s.stdout)) as tf:tf.extractall(tmp,filter='data')
-        code=('import sys,json;sys.path.insert(0,sys.argv[1]+"/scripts");import crewkit;from pathlib import Path\n'
-              'c=Path(sys.argv[2]);prof=json.loads(sys.argv[3])\n'
-              'print(json.dumps({k:crewkit.sha(v) for k,v in crewkit.render(c,prof).items() if k!=crewkit.LOCK}))')
-        s=subprocess.run([sys.executable,'-c',code,tmp,str(c),json.dumps(profile)],capture_output=True,text=True)
-    if s.returncode!=0:return skip('installed revision could not be rendered: '+s.stderr.strip()[-80:])
-    want=json.loads(s.stdout);have=lock.get('files',{})
+    want,why=crewkit.render_at(rev,c,profile)
+    if want is None:return skip('installed revision could not be rendered: '+why if 'available' not in why else 'installed revision is not available in the framework repository')
+    have=lock.get('files',{})
     diff=sorted(k for k in set(want)|set(have) if want.get(k)!=have.get(k))
     r.add('LK06','lock',FAIL if diff else PASS,f'lock equals the render of installed revision {rev[:12]} ({len(have)} files)' if not diff else 'lock differs from installed revision '+rev[:12]+': '+short(diff),'every locked hash equals the installed revision render',f'{len(diff)} differ','The lock or its files were not produced by that framework revision. Inspect, restore from git, or re-run sync.')
 
@@ -378,7 +370,7 @@ def main(p,project,deep,as_json,workflow=None):
         if not receipt.exists():r.add('RC01','lock',WARN,'no external receipt: this checkout is not attached yet','receipt equals lock','absent','Run crewkit.py sync once to attach a clone or linked worktree.')
         elif receipt.read_bytes()==lockf.read_bytes():r.add('RC01','lock',PASS,'external receipt matches the lock','receipt equals lock','equal','')
         else:
-            step=crewkit.advanced(p,lockf.read_bytes(),receipt.read_bytes())
+            step=crewkit.advanced(p,lockf.read_bytes(),receipt.read_bytes(),profile,c)
             if step:r.add('RC01','lock',WARN,'the lock is ahead of this checkout\'s receipt by a verified framework step ('+step+')','receipt equals lock','behind','Run crewkit.py sync once to accept the new lock and update the receipt.')
             else:r.add('RC01','lock',FAIL,'lock differs from the external receipt','receipt equals lock','differs','Inspect manual edits to the lock; restore it or roll back.')
     except (OSError,subprocess.CalledProcessError):r.add('RC01','lock',SKIP,'receipt check needs a git checkout','receipt','n/a','')
