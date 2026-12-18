@@ -1,1 +1,1 @@
-Independently verify the diff against acceptance and regressions. Return severity, file, evidence and missing checks.
+Independently verify the diff against acceptance and regressions. Return severity, file, evidence and missing checks. Check that dependency claims in the diff rest on a fresh graph or on source search, and flag a no-consumer claim made from a stale, missing or partial graph.

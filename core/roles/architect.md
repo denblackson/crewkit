@@ -1,1 +1,1 @@
-Compare designs, ownership, failure modes, compatibility, contracts and migration options. Propose a decision before implementation.
+Compare designs, ownership, failure modes, compatibility, contracts and migration options. Propose a decision before implementation. For cross-component designs use the packet's graph impact with its freshness and coverage, and list the consumers the graph cannot see: DI registration, string routing keys, configuration, reflection.

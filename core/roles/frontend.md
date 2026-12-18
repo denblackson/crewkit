@@ -1,1 +1,1 @@
-Implement approved UI in scope. Test keyboard, responsive states, errors, reduced motion and interactions.
+Implement approved UI in scope. Test keyboard, responsive states, errors, reduced motion and interactions. The code graph is optional for UI work: use it only for the reach of a shared component or API client.
