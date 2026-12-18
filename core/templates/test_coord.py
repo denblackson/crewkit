@@ -602,6 +602,24 @@ Retry policy for refunds.
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Tools and verification", result.stderr)
 
+    def test_completion_replay_keeps_one_notice(self):
+        rid = self.rid(self.report())
+        notice = ('report', 'notify', 'backend', rid, '--via', 'session-message', '--ref', 'sent-once')
+        self.assertEqual(self.command(*notice).returncode, 0)
+        self.assertEqual(self.rid(self.report()), rid)
+        self.assertEqual(self.command(*notice).returncode, 0)
+        self.assertEqual(len(self.rentry(rid)['notifications']), 1)
+        self.assertEqual(self.command(*notice, '--failed').returncode, 0)
+        self.assertEqual(self.command(*notice).returncode, 0)
+        self.assertTrue(self.rentry(rid)['notifications'][-1]['ok'])
+        history = self.rentry(rid)['notifications']
+        for args in [('read', 'first-mate', rid), ('decide', 'first-mate', rid, '--decision', 'done'),
+                     ('process', 'first-mate', rid, '--route', 'complete'), ('ack', 'backend', rid)]:
+            self.assertEqual(self.command('report', *args).returncode, 0)
+        self.assertEqual(self.rid(self.report()), rid)
+        self.assertEqual(self.rentry(rid)['notifications'], history)
+        self.assertEqual(len(json.loads(self.command('report', 'list', '--all').stdout)), 1)
+
     def test_report_lifecycle_distinguishes_every_state(self):
         rid = self.rid(self.report())
         stored = (self.root / ".ai/claims/reports" / (rid + ".md")).read_text(encoding="utf-8")
@@ -752,6 +770,13 @@ Retry policy for refunds.
         outs = [json.loads(w.communicate(timeout=60)[0]) for w in same]
         self.assertEqual(len({o["id"] for o in outs}), 1)
         self.assertEqual(len([r for r in json.loads(self.command("report", "list").stdout) if r["agent"] == "twin"]), 1)
+
+        attempts = [subprocess.Popen([sys.executable, self.script, "report", "create", "retry", "--file", str(self.base / f"c{i}.md"),
+                                      "--title", "completion/task-42", "--issue", "42"], cwd=self.root if i else self.peer,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for i in range(2)]
+        results = [json.loads(w.communicate(timeout=60)[0]) for w in attempts]
+        self.assertEqual(len({r['id'] for r in results}), 1)
+        self.assertEqual(sum(not r.get('duplicate') for r in results), 1)
 
     def test_recipient_unavailable_report_waits_and_overview_finds_it(self):
         spec = self.base / "claim.json"
