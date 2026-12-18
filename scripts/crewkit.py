@@ -174,8 +174,8 @@ def advanced(p,lock,receipt,profile=None,c=None):
     if here['dirty'] or not here['revision']:return None
     if here['revision']==nr:
         # Sync may repair known files, but a forward lock cannot authorize deleting extra paths.
-        if profile is None or c is None:return None
-        if new['files'].keys() - (render(c,profile).keys() - {LOCK}):return None
+        want=render_at(nr,c,profile)[0] if profile is not None and c is not None else None
+        if want is None or not new['files'].keys() <= want.keys():return None
     else:
         if subprocess.run(['git','-C',F,'merge-base','--is-ancestor',nr,here['revision']],capture_output=True).returncode:return None   # the installed framework must not be older than the lock
         want=render_at(nr,c,profile)[0] if profile is not None and c is not None else None

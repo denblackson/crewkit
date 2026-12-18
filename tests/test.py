@@ -558,6 +558,15 @@ class LockAdvance(unittest.TestCase):
         self.lock_and_receipt();(self.p/'.ai/policies/routing.md').unlink()
         self.refused('deleted tracked file')
         self.assertEqual([c for c in self.doctor()['checks'] if c['id']=='RC01'][0]['status'],'FAIL')
+    def test_head_step_with_broken_render_preserves_doctor_json(self):
+        self.behind()
+        p=self.p/'.ai/project.json'
+        profile=json.loads(p.read_bytes())
+        profile['profiles'].append('missing-profile')
+        p.write_text(json.dumps(profile))
+        failures={c['id'] for c in self.doctor()['checks'] if c['status']=='FAIL'}
+        self.assertTrue({'LK05','RC01'} <= failures,failures)
+
     def test_head_step_refuses_extra_paths(self):
         lock,r=self.lock_and_receipt()
         before=r.read_bytes()
