@@ -1,0 +1,176 @@
+"""Tool inventory: what CrewKit can use, how far each tool is verified, how to prepare it. Read-only except prepare."""
+from pathlib import Path
+import json,os,re,shutil,socket,subprocess,sys,tempfile
+import crewkit
+F=crewkit.F
+REG=json.loads((F/'tools.json').read_text(encoding='utf8'))
+LEVELS=REG['levels']
+def run(cmd,cwd=None,env=None,timeout=60):
+    try:
+        r=subprocess.run(cmd,cwd=cwd,env=env,capture_output=True,text=True,encoding='utf-8',errors='replace',timeout=timeout)
+        return r.returncode,(r.stdout+r.stderr).strip()
+    except (OSError,subprocess.SubprocessError) as e:return 127,str(e)[:200]
+def venv_python():
+    return next((p for p in (F/'.venv/Scripts/python.exe',F/'.venv/bin/python') if p.is_file()),None)
+def pinned(spec,lock=None):
+    if lock:
+        for line in (F/lock).read_text(encoding='utf8').splitlines():
+            if line.lower().startswith(spec.lower()+'=='):return line.split('==')[1].strip()
+    return json.loads((F/'tools/package.json').read_text(encoding='utf8'))['dependencies'].get(spec)
+def clean_env():
+    """What a fresh agent session has: no CrewKit variables inherited from whoever started this check."""
+    return {k:v for k,v in os.environ.items() if not k.startswith('CREWKIT_')}
+class Probe:
+    def __init__(s,tid,p,deep):
+        s.id,s.p,s.deep=tid,p,deep
+        s.reached=-1;s.notes=[];s.functional=None
+    def step(s,level,ok,note):
+        """Levels are cumulative: a level counts only when every earlier one was reached."""
+        if ok and s.reached==LEVELS.index(level)-1:s.reached+=1
+        s.notes.append(f"{level}: {'yes' if ok else 'no'}"+(f" ({note})" if note else ''))
+        return ok
+    @property
+    def level(s):return LEVELS[s.reached] if s.reached>=0 else 'none'
+def cli(pr,exe,args=('--version',)):
+    path=shutil.which(exe)
+    pr.step('configured',True,'registered in CrewKit tools.json')
+    pr.step('installed',bool(path),path or 'not on PATH')
+    pr.step('discoverable',bool(path),'PATH')
+    rc,out=run([path,*args]) if path else (127,'')
+    pr.step('executable',rc==0,out.splitlines()[0][:60] if out else '')
+    return path
+def probe_graphify(pr):
+    local=pr.p and (pr.p/'.ai/scripts/graph.py').is_file()
+    pr.step('configured',bool(local) or not pr.p,'project entry point .ai/scripts/graph.py' if local else 'framework script only; project has no entry point')
+    g=crewkit.find_graphify()
+    pr.step('installed',bool(g),str(g) if g else 'none of CREWKIT_GRAPHIFY, crewkit.graphify, PATH, framework .venv')
+    if local:
+        rc,out=run([sys.executable,'.ai/scripts/graph.py','status','--json'],cwd=pr.p,env=clean_env())
+        try:ok='status' in json.loads(out)
+        except ValueError:ok=False
+        pr.step('discoverable',ok,'project entry point from a clean environment' if ok else out[-90:])
+    else:pr.step('discoverable',bool(g),'framework route only')
+    rc,out=run([str(g),'--version']) if g else (127,'')
+    pr.step('executable',rc==0,out[:40])
+    if pr.deep and pr.reached==3:
+        with tempfile.TemporaryDirectory() as t:
+            d=Path(t)
+            (d/'Producer.cs').write_text('namespace S{public class Producer{public void Send(Evt e){}} public class Evt{}}',encoding='utf8')
+            (d/'Consumer.cs').write_text('namespace S{public class Consumer{public void Handle(Evt e){var p=new Producer();}}}',encoding='utf8')
+            rc,out=run([str(g),'update','.','--no-cluster'],cwd=d,timeout=180)
+            try:nodes=len(json.loads((d/'graphify-out/graph.json').read_text(encoding='utf8'))['nodes'])
+            except (OSError,ValueError,KeyError):nodes=0
+            pr.step('functional',rc==0 and nodes>0,f'built a {nodes}-node graph from a two-file fixture')
+def probe_playwright(pr):
+    pr.step('configured',(F/'tools/package.json').is_file(),'tools/package.json pins @playwright/cli')
+    exe=next((p for p in (F/'tools/node_modules/.bin/playwright-cli.cmd',F/'tools/node_modules/.bin/playwright-cli') if p.is_file()),None)
+    pr.step('installed',bool(exe),str(exe) if exe else 'run: crewkit.py tools ROOT --prepare playwright-cli --yes')
+    node=shutil.which('node')
+    pr.step('discoverable',bool(exe and node),'framework tools folder and node on PATH' if node else 'node is missing')
+    rc,out=run([str(exe),'--version']) if exe and node else (127,'')
+    pr.step('executable',rc==0 and out.strip().endswith(pinned('@playwright/cli') or '?'),out[:40])
+    if pr.deep and pr.reached==3:
+        script="const {chromium}=require(process.argv[1]);(async()=>{const b=await chromium.launch();const g=await b.newPage();await g.setContent('<button onclick=\"this.textContent=\\'Done\\'\">Run</button>');await g.click('button');console.log(await g.textContent('button'));await b.close()})().catch(e=>{console.error(e.message);process.exit(1)})"
+        rc,out=run([node,'-e',script,str(F/'tools/node_modules/playwright-core')],timeout=90)
+        pr.step('functional',rc==0 and out.endswith('Done'),'headless chromium clicked a button' if rc==0 else 'no usable browser: '+out[:80])
+def probe_gh(pr):
+    if cli(pr,'gh') and pr.deep and pr.reached==3:
+        rc,out=run(['gh','auth','status'])
+        pr.step('functional',rc==0,'authenticated' if rc==0 else 'not authenticated: run gh auth login')
+def probe_pyyaml(pr):
+    py=venv_python()
+    pr.step('configured',(F/'requirements.test.lock').is_file(),'requirements.test.lock')
+    pr.step('installed',bool(py),str(py) if py else 'no framework .venv')
+    pr.step('discoverable',bool(py),'framework .venv')
+    rc,out=run([str(py),'-c','import yaml;print(yaml.__version__)']) if py else (127,'')
+    pr.step('executable',rc==0 and out==pinned('PyYAML','requirements.test.lock'),out[:40])
+def probe_rider(pr):
+    cfg=Path(os.environ.get('CREWKIT_DOCTOR_HOME') or Path.home())/'.claude.json'
+    try:servers=json.loads(cfg.read_text(encoding='utf8')).get('mcpServers',{}) if cfg.exists() else {}
+    except (OSError,ValueError):servers={}
+    hit=[(k,v.get('url','')) for k,v in servers.items() if 'rider' in k.lower() and isinstance(v,dict)]
+    pr.step('configured',bool(hit),'MCP server entry '+hit[0][0] if hit else 'no rider entry in the user MCP config')
+    pr.step('installed',bool(hit),'IDE-provided')
+    ok=False
+    if hit:
+        m=re.match(r'https?://[^:/]+:?(\\d*)',hit[0][1]);port=int((m.group(1) if m else '') or 80)
+        s=socket.socket();s.settimeout(1)
+        try:s.connect(('127.0.0.1',port));ok=True
+        except OSError:pass
+        finally:s.close()
+    pr.step('discoverable',ok,'port reachable' if ok else 'IDE not listening (start the IDE and its MCP server)')
+PROBES={'graphify':probe_graphify,'playwright-cli':probe_playwright,'gh':probe_gh,'pyyaml':probe_pyyaml,'rider-mcp':probe_rider,
+        'python':lambda pr:(pr.step('configured',True,''),pr.step('installed',True,sys.executable),pr.step('discoverable',True,''),pr.step('executable',sys.version_info>=(3,11),'python '+sys.version.split()[0])),
+        'git':lambda pr:cli(pr,'git'),'node':lambda pr:cli(pr,'node'),'claude':lambda pr:cli(pr,'claude'),'codex':lambda pr:cli(pr,'codex')}
+def inventory(p,deep=False,only=None):
+    out={}
+    for tid,spec in REG['tools'].items():
+        if only and tid not in only:continue
+        pr=Probe(tid,p,deep)
+        try:PROBES[tid](pr)
+        except Exception as e:pr.notes.append('probe error: '+str(e)[:80])
+        out[tid]=dict(need=spec['need'],what=spec['what'],level=pr.level,reached=pr.reached,notes=pr.notes,fallback=spec['fallback'],for_=spec.get('for',{}),
+                      agent_verified='NOT VERIFIED (needs a real provider session; see report tool evidence)',provider=spec.get('provider'))
+    return out
+def policy(p,tid):
+    """manual (default): only report. on-demand: prepare when the task needs it, after approval. auto: prepare with `tools --prepare` when the project opted in."""
+    try:return json.loads((p/'.ai/project.json').read_text(encoding='utf-8-sig')).get('tools',{}).get(tid,'manual')
+    except (OSError,ValueError):return 'manual'
+def prepare_plan(tid):
+    ins=REG['tools'][tid].get('install')
+    if not ins:return None
+    npm='npm.cmd' if os.name=='nt' else 'npm'
+    if 'lock' in ins:
+        v=F/ins['venv'];py=v/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
+        return ([[sys.executable,'-m','venv',str(v)]] if not py.is_file() else [])+[[str(py),'-m','pip','install','--disable-pip-version-check','-r',str(F/ins['lock'])]]
+    return [[npm,'ci','--ignore-scripts','--prefix',str(F/ins['npm'])]]
+def prepare(p,tid,yes,dry):
+    """Install a pinned optional tool into the framework's own isolated folder. Never global, never without approval, idempotent."""
+    if tid not in REG['tools']:sys.exit('unknown tool '+tid)
+    plan=prepare_plan(tid)
+    if plan is None:sys.exit(f'{tid} is provided by the system; install it yourself ({REG["tools"][tid]["what"]})')
+    have=inventory(p,False,[tid])[tid]
+    if have['reached']>=3:print(f'{tid}: already prepared ({have["level"]}); nothing to do');return 0
+    ins=REG['tools'][tid]['install']
+    print(f'{tid}: not ready (level {have["level"]}). Plan, size {ins["size"]}, network access to the package index, pinned by '+(ins.get('lock') or 'tools/package-lock.json')+':')
+    for c in plan:print('  '+' '.join(c))
+    if dry:return 0
+    if not yes and policy(p,tid)!='auto':print('Approval needed: run again with --yes to prepare it (or set "tools": {"%s": "auto"} in .ai/project.json).'%tid);return 2
+    for c in plan:
+        rc,out=run(c,timeout=900)
+        if rc:print(out[-400:]);return 1
+    after=inventory(p,False,[tid])[tid]
+    print(f'{tid}: prepared, level {after["level"]}')
+    return 0 if after['reached']>=3 else 1
+def main(p,args):
+    if args.prepare:
+        ids=[args.prepare] if args.prepare!='auto' else [t for t in REG['tools'] if policy(p,t)=='auto']
+        return max([prepare(p,t,args.yes,args.dry_run) for t in ids] or [0])
+    inv=inventory(p,args.deep)
+    wf=args.workflow
+    if wf and wf not in REG['workflows']:sys.exit('unknown workflow; known: '+', '.join(REG['workflows']))
+    if args.json:print(json.dumps(dict(levels=LEVELS,workflow=wf,tools=inv),indent=2));return 0
+    for tid,t in inv.items():
+        rel=t['for_'].get(wf) if wf else None
+        print(f"{tid:15} {t['level']:12} {t['need']}{' ('+rel+' for '+wf+')' if rel else ''}")
+        for n in t['notes']:print('    '+n)
+        if t['reached']<3 and t['need']!='required':print('    fallback: '+t['fallback'])
+    print('agent-verified: NOT VERIFIED for every tool; it needs a real Claude Code or Codex session and shows up as tool evidence in reports')
+    return 0
+def check(r,p,profile,deep,workflow):
+    """Doctor rows TL10+: one per tool; limitations are material only when the selected workflow needs the tool."""
+    inv=inventory(p,deep)
+    for i,(tid,t) in enumerate(inv.items()):
+        if tid=='graphify' and not workflow:continue          # GR01 and GR02 already report it
+        if t['provider'] and t['provider'] not in (profile.get('providers') or ['claude','codex']):continue
+        rid=f'TL{10+i}';rel=t['for_'].get(workflow) if workflow else None
+        ok=t['reached']>=3
+        broken=deep and t['reached']==3 and any(n.startswith('functional: no') for n in t['notes'])
+        line=f"{tid}: {t['level']}"+('; '+t['notes'][-1].split(': ',1)[-1] if t['notes'] else '')
+        if rel and (not ok or broken):r.add(rid,'tools',r_warn(),f"{line}. Workflow {workflow} {rel} this tool: {t['fallback']}",'tool executable'+(' and functional' if deep else ''),t['level'],'Run: python <crewkit>/scripts/crewkit.py tools . --prepare '+tid+' (needs approval) or accept the fallback and say so in the report.',required=False)
+        elif broken:r.add(rid,'tools',r_warn(),line+' (installed but not functional)','functional','broken','Reinstall or repair '+tid+'; see tools output.',required=False,kind='advice')
+        elif ok:r.add(rid,'tools',r_pass(),line,'executable','ok','',required=False)
+        else:r.add(rid,'tools',r_skip(),line+' (optional, not needed by this workflow)' if t['need']!='required' else line,'executable',t['level'],t['fallback'],required=t['need']=='required')
+def r_warn():import infra;return infra.WARN
+def r_pass():import infra;return infra.PASS
+def r_skip():import infra;return infra.SKIP

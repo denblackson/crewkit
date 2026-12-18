@@ -315,17 +315,23 @@ def run(a):
     prune(vault)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor'])
+    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools'])
     parser.add_argument('root')
     parser.add_argument('--project')
     parser.add_argument('--backup')
     parser.add_argument('--dry-run',action='store_true')
     parser.add_argument('--deep',action='store_true')
     parser.add_argument('--json',action='store_true')
+    parser.add_argument('--workflow')
+    parser.add_argument('--prepare')
+    parser.add_argument('--yes',action='store_true')
     args=parser.parse_args()
     if args.action=='doctor':
         import infra
-        sys.exit(infra.main(Path(args.root).resolve(),args.project,args.deep,args.json))
+        sys.exit(infra.main(Path(args.root).resolve(),args.project,args.deep,args.json,args.workflow))
+    if args.action=='tools':
+        import tools
+        sys.exit(tools.main(Path(args.root).resolve(),args))
     from contextlib import ExitStack
     sys.path.insert(0,str(T))
     from coord import locked

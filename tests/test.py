@@ -311,6 +311,81 @@ class HandoffRouting(unittest.TestCase):
             subprocess.run([sys.executable,A,'sync',str(p)],check=True,capture_output=True)
             out=json.loads(subprocess.run([sys.executable,A,'doctor',str(p),'--json'],text=True,capture_output=True).stdout)
             self.assertNotEqual(out['readiness'],'BLOCKED')
+class ToolInventory(unittest.TestCase):
+    """The tool inventory, its verification levels, workflow-relative readiness and approval-gated preparation."""
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0,str(F/'scripts'))
+        global tools,infra,crewkit
+        import tools,infra,crewkit
+    def test_registry_is_consistent(self):
+        reg=tools.REG
+        self.assertEqual(reg['levels'],['configured','installed','discoverable','executable','functional'])
+        self.assertEqual(set(reg['tools']),set(tools.PROBES),'every registered tool has a probe and every probe a registration')
+        for tid,t in reg['tools'].items():
+            self.assertIn(t['need'],('required','optional','test'),tid)
+            self.assertTrue(t['what'] and t['fallback'],tid)
+            for wf in t.get('for',{}):self.assertIn(wf,reg['workflows'],tid)
+            ins=t.get('install')
+            if ins and 'lock' in ins:
+                self.assertTrue((F/ins['lock']).is_file(),tid);self.assertTrue(tools.pinned(ins['pin'],ins['lock']),'pinned version for '+tid)
+            if ins and 'npm' in ins:
+                self.assertTrue((F/ins['npm']/'package-lock.json').is_file(),tid);self.assertTrue(tools.pinned(ins['pin']),tid)
+    def test_levels_are_cumulative(self):
+        pr=tools.Probe('x',None,False)
+        pr.step('configured',True,'');pr.step('installed',False,'missing');pr.step('discoverable',True,'')
+        self.assertEqual(pr.level,'configured','a later level never counts when an earlier one failed')
+        pr.step('installed',True,'')
+        self.assertEqual(pr.level,'installed')
+    def report(self,workflow):
+        r=infra.Report()
+        from unittest import mock
+        with mock.patch.object(crewkit,'find_graphify',return_value=None),mock.patch.object(tools.shutil,'which',return_value=None):
+            tools.check(r,None,{},False,workflow)
+        return r
+    def test_missing_tools_matter_only_to_the_workflow_that_needs_them(self):
+        css=self.report('css-only');arch=self.report('architecture');ui=self.report('ui-smoke');plain=self.report(None)
+        for rep in (css,plain):self.assertFalse([x for x in rep.rows if x['status']==infra.WARN and x['id']!='TL10'],'optional tools missing is not a limitation here')
+        self.assertEqual(infra.readiness([x for x in css.rows if x['id'] not in ('TL10','TL11')]),'READY')
+        g=[x for x in arch.rows if 'graphify' in x['evidence']][0]
+        self.assertEqual(g['status'],infra.WARN);self.assertIn('Grep and Read',g['evidence']);self.assertIsNone(g.get('kind'))
+        ui_warn=[x for x in ui.rows if x['status']==infra.WARN]
+        self.assertTrue({'playwright-cli','node'}<={x['evidence'].split(':')[0] for x in ui_warn},'a required browser tool missing must be a material limitation')
+        self.assertEqual(infra.readiness(ui.rows),'READY WITH LIMITATIONS')
+        self.assertNotIn('graphify',' '.join(x['evidence'] for x in plain.rows),'GR01 already reports graphify without a workflow')
+    def test_installed_but_not_functional_is_visible(self):
+        from unittest import mock
+        def broken(pr):
+            for lv in tools.LEVELS[:4]:pr.step(lv,True,'')
+            pr.step('functional',False,'no usable browser')
+        r=infra.Report()
+        with mock.patch.dict(tools.PROBES,{'playwright-cli':broken}):tools.check(r,None,{},True,None)
+        row=[x for x in r.rows if x['evidence'].startswith('playwright-cli')][0]
+        self.assertEqual((row['status'],row['kind']),(infra.WARN,'advice'))
+    def test_prepare_needs_approval_is_idempotent_and_never_global(self):
+        from unittest import mock
+        class A:pass
+        calls=[]
+        with mock.patch.object(tools,'run',side_effect=lambda c,**k:calls.append(c) or (0,'')):
+            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=0,level='configured')}):
+                self.assertEqual(tools.prepare(Path('.'),'graphify',False,False),2);self.assertEqual(calls,[],'nothing runs without approval')
+                self.assertEqual(tools.prepare(Path('.'),'graphify',False,True),0);self.assertEqual(calls,[])
+            plan=tools.prepare_plan('graphify')
+            for c in plan:self.assertTrue(all(str(F) in x or x in ('-m','venv','pip','install','--disable-pip-version-check','-r') or x==sys.executable for x in c),'only the framework folder is touched: '+str(c))
+            self.assertNotIn('global',' '.join(sum(plan,[])))
+            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=3,level='executable')}):
+                self.assertEqual(tools.prepare(Path('.'),'graphify',True,False),0);self.assertEqual(calls,[],'already prepared: idempotent')
+        pw=tools.prepare_plan('playwright-cli')[0]
+        self.assertIn('--ignore-scripts',pw);self.assertEqual(pw[1],'ci','lockfile install, no install scripts')
+        with self.assertRaises(SystemExit):tools.prepare(Path('.'),'gh',True,False)    # system tools are never installed by CrewKit
+    def test_auto_policy_comes_from_the_project_profile(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);(p/'.ai').mkdir();(p/'.ai/project.json').write_text('{"tools":{"graphify":"auto"}}',encoding='utf-8-sig')
+            self.assertEqual((tools.policy(p,'graphify'),tools.policy(p,'playwright-cli')),('auto','manual'))
+    def test_entry_point_discovery_ignores_inherited_variables(self):
+        env=tools.clean_env()
+        self.assertFalse([k for k in env if k.startswith('CREWKIT_')])
+
 class ReportsPolicy(unittest.TestCase):
     """Cross-session reports: rules, procedure and chat prompts (static; the lifecycle itself is tested in test_coord.py)."""
     def test_wording(self):
