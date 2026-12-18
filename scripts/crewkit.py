@@ -145,7 +145,21 @@ def vault_of(p):
     key=sha((str(p)+str(gd)+str(gd.stat().st_ctime_ns if os.name=='nt' else gd.stat().st_ino)).encode())[:20]
     base=Path(os.environ.get('CREWKIT_BACKUPS') or F/'backups')
     return base/key,base/key/'current.json'
-def advanced(p,lock,receipt):
+def render_at(rev,c,profile):
+    """(hashes, None) of the files the framework at git revision rev renders for this profile, or (None, reason)."""
+    if not isinstance(rev,str) or not re.fullmatch('[0-9a-f]{40}',rev):return None,'revision is not a full commit hash'
+    s=subprocess.run(['git','-C',F,'archive','--format=tar',rev+'^{commit}'],capture_output=True,timeout=120)
+    if s.returncode!=0:return None,'revision is not available in the framework repository'
+    import io,tarfile
+    with tempfile.TemporaryDirectory() as tmp:
+        with tarfile.open(fileobj=io.BytesIO(s.stdout)) as tf:tf.extractall(tmp,filter='data')
+        code=('import sys,json;sys.path.insert(0,sys.argv[1]+"/scripts");import crewkit;from pathlib import Path\n'
+              'c=Path(sys.argv[2]);prof=json.loads(sys.stdin.read())\n'
+              'print(json.dumps({k:crewkit.sha(v) for k,v in crewkit.render(c,prof).items() if k!=crewkit.LOCK}))')
+        try:s=subprocess.run([sys.executable,'-I','-c',code,tmp,str(c)],input=json.dumps(profile),capture_output=True,text=True,cwd=tmp,timeout=120)   # -I and cwd=tmp: nothing from the project directory can be imported
+        except (OSError,subprocess.SubprocessError) as e:return None,str(e)[:80]
+    return (json.loads(s.stdout),None) if s.returncode==0 else (None,re.sub(r'[^ -~]',' ',s.stderr.strip()[-80:]))
+def advanced(p,lock,receipt,profile=None,c=None):
     """A lock that differs from the external receipt is accepted only as a verified step forward: same project, both
     from clean framework revisions, the lock's revision a descendant of the receipt's in the framework repository
     and every tracked AI file on disk equal to the hash the new lock records. Anything else (hand edits, a downgrade,
@@ -156,8 +170,12 @@ def advanced(p,lock,receipt):
     n,o=new.get('framework') or {},old.get('framework') or {}
     nr,orr=n.get('revision'),o.get('revision')
     if n.get('dirty') or o.get('dirty') or not nr or not orr or nr==orr or not all(re.fullmatch('[0-9a-f]{40}',x) for x in (nr,orr)):return None
-    here=revision()   # the lock must describe the framework that is installed and about to render it, not whatever the lock claims
-    if here['dirty'] or here['revision']!=nr:return None
+    here=revision()   # the lock must be reproducible: it is the installed clean framework's render, or equals the render of its own recorded revision
+    if here['dirty'] or not here['revision']:return None
+    if here['revision']!=nr:
+        if subprocess.run(['git','-C',F,'merge-base','--is-ancestor',nr,here['revision']],capture_output=True).returncode:return None   # the installed framework must not be older than the lock
+        want=render_at(nr,c,profile)[0] if profile is not None and c is not None else None
+        if want is None or want!=new['files']:return None
     if subprocess.run(['git','-C',F,'merge-base','--is-ancestor',orr,nr],capture_output=True).returncode:return None
     changed=0
     for k,h in new['files'].items():
@@ -221,6 +239,7 @@ def run(a):
     if legacy:lock=legacy
     step=None
     attach=bool(lock) and not receipt.exists()
+    behind=False
     if attach:
         eol={}
         for k,h in json.loads(lock)['files'].items():
@@ -233,11 +252,7 @@ def run(a):
             write(receipt,lock)
             print('attached tracked configuration')
     else:
-        step=None
-        if lock!=safe(receipt):
-            step=advanced(p,lock,safe(receipt))
-            check(step,'lock differs from external receipt, inspect before sync')
-            print('lock is a verified step forward of the receipt:',step)
+        behind=lock!=safe(receipt)
     old=json.loads(lock) if lock else {}
     if attach:old['files']={k:eol.get(k,h) for k,h in old['files'].items() if (p/k).exists()}
     name=a.project or old.get('project',p.name)
@@ -247,6 +262,10 @@ def run(a):
     if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p)
     profile,source=load_profile(name,p,old.get('files',{}))
     profile=with_runtime(profile,source,old.get('files',{}))
+    if behind:
+        step=advanced(p,lock,safe(receipt),profile,c)
+        check(step,'lock differs from external receipt, inspect before sync')
+        print('lock is a verified step forward of the receipt:',step)
     expected=old.get('files',{}).copy()
     if a.action=='adopt':
         check(not lock and name==p.name and (c/'inventory.json').exists(),'adoption requires original inventory')
