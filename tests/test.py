@@ -423,7 +423,7 @@ class GraphRouting(unittest.TestCase):
         r=self.t/'proj';subprocess.run(['git','init','-q',r],check=True)
         (r/'.gitignore').write_text('.ai/cache/\n')
         for name,text in files.items():
-            (r/name).parent.mkdir(parents=True,exist_ok=True);(r/name).write_text(text)
+            (r/name).parent.mkdir(parents=True,exist_ok=True);(r/name).write_text(text,encoding='utf-8')
         return r
     def gr(self,repo,*a,env=None):
         return subprocess.run([sys.executable,F/'scripts/graph.py',*a],cwd=repo,env=env or os.environ,text=True,capture_output=True)
@@ -492,5 +492,42 @@ class GraphRouting(unittest.TestCase):
         self.assertIn('svc_c/wiring.py',gap)
         self.assertNotIn('Courier',r.stdout)
         none=self.gr(repo,'impact','NoSuchSymbol');self.assertNotEqual(none.returncode,0);self.assertIn('proves nothing',none.stderr)
+
+    def test_discovery_never_runs_a_graphify_planted_in_the_checkout(self):
+        if shutil.which('graphify'):self.skipTest('graphify is on PATH here')
+        repo=self.t/'hostile';repo.mkdir()
+        planted=repo/('graphify.bat' if os.name=='nt' else 'graphify')
+        planted.write_text('@echo off\r\necho planted> planted.flag\r\n' if os.name=='nt' else '#!/bin/sh\necho planted > planted.flag\n');planted.chmod(0o755)
+        scripts=self.isolated_scripts()
+        env=dict(os.environ,CREWKIT_GRAPHIFY='',GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',PATH=os.pathsep.join(['.',str(repo),os.environ['PATH']]))
+        r=subprocess.run([sys.executable,'-c',"import sys;sys.path.insert(0,sys.argv[1]);import crewkit;print(crewkit.find_graphify())",str(scripts)],cwd=repo,env=env,text=True,capture_output=True)
+        self.assertEqual(r.stdout.strip(),'None',r.stderr);self.assertFalse((repo/'planted.flag').exists())
+    def test_query_symbols_cannot_become_options_and_a_broken_state_is_stale(self):
+        self.need_graphify()
+        repo=self.repo({'a.py':'class A:\n    pass\n'});self.commit(repo,'init');self.assertEqual(self.gr(repo,'ensure').returncode,0)
+        for op in (['explain','--help'],['path','A','--version'],['explain','-x']):
+            r=self.gr(repo,*op);self.assertNotEqual(r.returncode,0,op);self.assertIn('must not start with -',r.stderr,op)
+        (repo/'.ai/cache/ast/state.json').write_text('{ truncated')
+        r=self.gr(repo,'status');self.assertNotEqual(r.returncode,0);self.assertIn('stale',r.stderr)
+        self.assertEqual(json.loads(self.gr(repo,'status','--json').stdout)['status'],'stale')
+        self.assertNotIn('Traceback',self.gr(repo,'impact','A').stderr)
+    def test_excluded_files_never_reach_the_state(self):
+        self.need_graphify()
+        repo=self.repo({'a.py':'class A:\n    pass\n','credentials.py':'TOKEN = 1\n','keys.py':'K = """-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"""\n'})
+        self.commit(repo,'init');self.assertEqual(self.gr(repo,'ensure').returncode,0)
+        state=(repo/'.ai/cache/ast/state.json').read_text()
+        for leaked in ('credentials.py','keys.py','PRIVATE KEY'):self.assertNotIn(leaked,state)
+        cov=json.loads(self.gr(repo,'status','--json').stdout)['coverage']
+        self.assertEqual((cov['excluded_by_name'],cov['excluded_by_secret_content']),(1,1))
+        ignored=subprocess.run(['git','status','--short'],cwd=repo,text=True,capture_output=True).stdout
+        self.assertNotIn('state.json',ignored)
+
+    def test_non_ascii_names_and_a_corrupt_state_with_allow_stale(self):
+        self.need_graphify()
+        repo=self.repo({'svc/pyproject.toml':'[project]\nname="s"\n','svc/\u043c\u043e\u0434\u0443\u043b\u044c a.py':'class \u041f\u043e\u0434\u0456\u044f:\n    pass\n','svc/use.py':'x = "\u041f\u043e\u0434\u0456\u044f"\n'})
+        self.commit(repo,'init');self.assertEqual(self.gr(repo,'ensure').returncode,0)
+        r=self.gr(repo,'impact','\u041f\u043e\u0434\u0456\u044f');self.assertNotIn('Traceback',r.stderr,r.stderr)
+        (repo/'.ai/cache/ast/state.json').write_text('{ truncated')
+        r=self.gr(repo,'impact','\u041f\u043e\u0434\u0456\u044f','--allow-stale');self.assertNotIn('Traceback',r.stderr,r.stderr)
 
 if __name__=='__main__':unittest.main(verbosity=2)

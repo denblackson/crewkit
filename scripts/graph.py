@@ -27,7 +27,7 @@ SECRET=re.compile(rb'-----BEGIN [\w ]*PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{30}|AKIA
 MARKER_FILES={'package.json','pyproject.toml','setup.py','go.mod','Cargo.toml','pom.xml','build.gradle','build.gradle.kts','composer.json','Gemfile'}
 MARKER_SUFFIX={'.sln','.slnx','.csproj'}
 EDGES={'references','calls','implements','inherits','imports','imports_from','dispatches_to','indirect_call','case_of'}
-TESTY=re.compile(r'(?i)(^|/)([^/]*[._-])?(tests?|specs?)([._-][^/]*)?(/|$)|tests?\.\w+$')
+TESTY=re.compile(r'(?i)(^|/)([^/]*[._-])?(tests?|specs?)([._-][^/]*)?(/|$)|[/._-]tests?\.\w+$|(?-i:[a-z0-9]Tests?)\.\w+$')
 RULES=hashlib.sha256(json.dumps([EXT,SKIP.pattern,SECRET.pattern.decode()]).encode()).hexdigest()
 def git(*a):return subprocess.check_output(['git',*a]).decode().strip()
 def digest(data):return hashlib.sha256(data).hexdigest()
@@ -62,21 +62,23 @@ def snapshot(stage=None):
                 built_from=dict(commit=git('rev-parse','HEAD'),branch=git('branch','--show-current'),worktree=str(P)))
 def read_state():
     if not meta.exists() or not graph.exists():return None
-    try:return json.loads(meta.read_text())
-    except ValueError:return {}
+    try:
+        m=json.loads(meta.read_bytes().decode('utf-8'))
+        return m if isinstance(m,dict) and isinstance(m.get('state'),dict) else {}
+    except (ValueError,OSError):return {}
 def evaluate():
     """Freshness verdict as a dict. Never writes."""
     base=dict(available=bool(G),graphify=str(G) if G else None)
     if not G:return dict(base,status='unavailable',reason='graphify not installed')
     m=read_state()
     if m is None:return dict(base,status='missing',reason='no graph built yet')
-    if not m or 'state' not in m:return dict(base,status='stale',reason='graph state unreadable, rebuild')
+    if not m or 'state' not in m:return dict(base,status='stale',reason='graph state unreadable, rebuild',nodes=None,built_at=None,built_commit=None,coverage=dict(files=0,by_extension={},components={},excluded_by_name=0,excluded_by_secret_content=0),changed={},changed_counts={})
     old=m['state'];cur=snapshot()
     why=[]
     if 'hashes' not in old or 'rules' not in old:why.append('state from an older CrewKit, rebuild once')
     else:
-        if old['rules']!=cur['rules']:why.append('extraction rules changed')
-        if old['generator']!=cur['generator']:why.append('graphify version changed')
+        if old.get('rules')!=cur['rules']:why.append('extraction rules changed')
+        if old.get('generator')!=cur['generator']:why.append('graphify version changed')
     if digest(graph.read_bytes())!=m.get('sha'):why.append('graph file does not match its state')
     changed=dict(added=[],modified=[],removed=[])
     if 'hashes' in old:
@@ -113,7 +115,7 @@ def require(args):
         print('STALE: '+v['reason']+'. Treat every result as a lead to verify in source, not as evidence.',file=sys.stderr);return v
     sys.exit(v['status']+', use source: '+v['reason'])
 def load():
-    g=json.loads(graph.read_text())
+    g=json.loads(graph.read_bytes().decode('utf-8'))
     return g['nodes'],g.get('links',g.get('edges',[]))
 def resolve(nodes,symbol):
     by_id=[n for n in nodes if n['id']==symbol]
@@ -152,7 +154,7 @@ def impact(args):
         if len(prod)>6:print('    ... %d more'%(len(prod)-6))
     print('outbound: %d edges'%len(outbound))
     symbol_text=node.get('label','').rstrip('()').split('.')[-1] or symbol
-    seen=subprocess.run(['git','grep','-l','-w','-F','-e',symbol_text],cwd=P,capture_output=True,text=True).stdout.split()
+    seen=[x for x in subprocess.run(['git','grep','-z','-l','-w','-F','--untracked','-e',symbol_text],cwd=P,capture_output=True).stdout.decode('utf-8','replace').split('\0') if x]
     mentioned=[f for f in seen if Path(f).suffix.lower() in EXT and not SKIP.search(f)]
     missing=[f for f in mentioned if f not in touched]
     print('cross-check: git grep -w %s finds %d source files, %d have no graph edge to this node%s'%(symbol_text,len(mentioned),len(missing),':' if missing else ''))
@@ -160,8 +162,10 @@ def impact(args):
     if len(missing)>12:print('  ... %d more'%(len(missing)-12))
     print('limits: static type and call edges only. DI registration, routing keys in strings or config, reflection, generated code and files outside the coverage are not edges. A missing edge is not proof that nothing else depends on this symbol.')
 def main(argv):
-    if git('rev-parse','--show-toplevel')!=P.as_posix():sys.exit('run at checkout root')
-    subprocess.run(['git','check-ignore','-q','.ai/cache/ast/graph.json'],check=True)
+    for stream in (sys.stdout,sys.stderr):
+        if hasattr(stream,'reconfigure'):stream.reconfigure(encoding='utf-8',errors='replace')
+    if not os.path.samefile(git('rev-parse','--show-toplevel'),P):sys.exit('run at checkout root')
+    if subprocess.run(['git','check-ignore','-q','.ai/cache/ast/graph.json']).returncode:sys.exit('graph cache is not git-ignored (run prepare), use source')
     for target in [graph,meta]:
         if (target.exists() and target.stat().st_nlink>1) or target.is_symlink() or target.resolve()!=target:sys.exit('unsafe cache link')
     if cache.resolve()!=cache:sys.exit('unsafe cache')
@@ -180,8 +184,9 @@ def main(argv):
         if v['status']=='fresh':print(line()+' (reused, no rebuild)');return
         build();print(line()+' (rebuilt: %s)'%v['reason']);return
     if op=='impact':impact(args);return
-    require(args)
     rest=[a for a in args if a!='--allow-stale']
+    if any(a.startswith('-') for a in rest):sys.exit('symbols must not start with -; pass a node id or name')
+    require(args)
     if op=='explain' and rest:sys.exit(subprocess.run([str(G),'explain',rest[0],'--graph',str(graph)]).returncode)
     if op=='path' and len(rest)>=2:sys.exit(subprocess.run([str(G),'path',rest[0],rest[1],'--graph',str(graph)]).returncode)
     sys.exit(__doc__)
