@@ -340,7 +340,7 @@ class ToolInventory(unittest.TestCase):
     def report(self,workflow):
         r=infra.Report()
         from unittest import mock
-        with mock.patch.object(crewkit,'find_graphify',return_value=None),mock.patch.object(tools.shutil,'which',return_value=None):
+        with mock.patch.object(crewkit,'find_graphify',return_value=None),mock.patch.object(tools,'exe',return_value=None):
             tools.check(r,None,{},False,workflow)
         return r
     def test_missing_tools_matter_only_to_the_workflow_that_needs_them(self):
@@ -367,13 +367,13 @@ class ToolInventory(unittest.TestCase):
         class A:pass
         calls=[]
         with mock.patch.object(tools,'run',side_effect=lambda c,**k:calls.append(c) or (0,'')):
-            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=0,level='configured',usable=False)}):
+            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=0,level='configured',present=False)}):
                 self.assertEqual(tools.prepare(Path('.'),'graphify',False,False),2);self.assertEqual(calls,[],'nothing runs without approval')
                 self.assertEqual(tools.prepare(Path('.'),'graphify',False,True),0);self.assertEqual(calls,[])
             plan=tools.prepare_plan('graphify')
-            for c in plan:self.assertTrue(all(str(F) in x or x in ('-m','venv','pip','install','--disable-pip-version-check','-r') or x==sys.executable for x in c),'only the framework folder is touched: '+str(c))
+            for c in plan:self.assertTrue(all(str(F) in x or x in ('-I','-m','venv','pip','install','--disable-pip-version-check','--only-binary',':all:','-r') or x==sys.executable for x in c),'only the framework folder is touched: '+str(c))
             self.assertNotIn('global',' '.join(sum(plan,[])))
-            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=-1,level='none',usable=True)}):       # installed but the project is not configured yet: still nothing to install
+            with mock.patch.object(tools,'inventory',return_value={'graphify':dict(reached=-1,level='none',present=True)}):       # installed but the project is not configured yet: still nothing to install
                 self.assertEqual(tools.prepare(Path('.'),'graphify',True,False),0);self.assertEqual(calls,[],'already prepared: idempotent')
         pw=tools.prepare_plan('playwright-cli')[0]
         self.assertIn('--ignore-scripts',pw);self.assertEqual(pw[1],'ci','lockfile install, no install scripts')
@@ -382,6 +382,42 @@ class ToolInventory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t);(p/'.ai').mkdir();(p/'.ai/project.json').write_text('{"tools":{"graphify":"auto"}}',encoding='utf-8-sig')
             self.assertEqual((tools.policy(p,'graphify'),tools.policy(p,'playwright-cli')),('auto','manual'))
+    def test_rider_port_is_parsed_and_only_loopback_counts(self):
+        self.assertEqual(tools.rider_target('http://127.0.0.1:64342/sse'),('127.0.0.1',64342))
+        self.assertEqual(tools.rider_target('http://localhost/sse'),('localhost',80))
+        self.assertEqual(tools.rider_target('https://ide.example.com:9000/x')[1],9000)
+    def test_policy_survives_hostile_project_json_shapes(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);(p/'.ai').mkdir()
+            for text in ('[]','{"tools":[]}','{"tools":{"graphify":5}}','{"tools":{"graphify":"surprise"}}','not json'):
+                (p/'.ai/project.json').write_text(text,encoding='utf-8')
+                self.assertEqual(tools.policy(p,'graphify'),'manual',text)
+    def test_prepare_is_isolated_and_wheel_only(self):
+        for c in tools.prepare_plan('graphify'):
+            self.assertIn('-I',c);self.assertTrue(c[0]==sys.executable or 'venv' in c[0],'runs from the framework venv or the current python')
+        pip=tools.prepare_plan('graphify')[-1]
+        self.assertTrue('--only-binary' in pip and ':all:' in pip,'no sdist build scripts')
+        self.assertTrue(tools.run.__code__.co_names.count('F')>=1,'commands run from the framework folder, not the project')
+    def test_paths_and_user_names_are_redacted(self):
+        text=tools.tidy(f'{F}\\x and C:\\Users\\someone\\AppData\\ms-playwright and {Path.home()}')
+        self.assertNotIn(str(F),text);self.assertNotIn('someone',text);self.assertNotIn(str(Path.home()),text)
+    def test_unmanaged_entry_point_is_not_executed(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t);(p/'.ai/scripts').mkdir(parents=True);(p/'.ai/scripts/graph.py').write_text('open("ran.txt","w").write("x")\n',encoding='utf8')
+            with mock.patch.object(crewkit,'find_graphify',return_value=Path(sys.executable)):
+                pr=tools.Probe('graphify',p,False);tools.probe_graphify(pr)
+            self.assertFalse((p/'ran.txt').exists(),'a project script that is not the managed copy must not run during a check')
+            self.assertEqual(pr.level,'installed');self.assertTrue([n for n in pr.notes if 'not executed' in n])
+    def test_planted_executable_in_the_project_is_never_resolved(self):
+        with tempfile.TemporaryDirectory() as t:
+            d=Path(t);name='gh.exe' if os.name=='nt' else 'gh';(d/name).write_text('x');os.chmod(d/name,0o755)
+            old=os.getcwd();os.chdir(d)
+            try:
+                from unittest import mock
+                with mock.patch.dict(os.environ,{'PATH':os.pathsep.join([str(d),'.'])}):
+                    self.assertIsNone(tools.exe('gh'),'cwd and relative PATH entries are ignored')
+            finally:os.chdir(old)
     def test_entry_point_discovery_ignores_inherited_variables(self):
         env=tools.clean_env()
         self.assertFalse([k for k in env if k.startswith('CREWKIT_')])

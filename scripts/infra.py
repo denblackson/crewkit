@@ -391,7 +391,8 @@ def main(p,project,deep,as_json,workflow=None):
     check_coordination(r,p,profile,deep)
     check_tools(r,profile)
     import tools
-    tools.check(r,p,profile,deep,workflow)
+    if workflow and workflow not in tools.REG['workflows']:r.add('TL09','tools',FAIL,'unknown workflow '+workflow+'; known: '+', '.join(tools.REG['workflows']),'a known workflow','unknown','Use one of the listed workflows, or omit --workflow.')
+    else:tools.check(r,p,profile,deep,workflow)
     check_plugins(r,p,gov,home)
     check_mcp(r,home,deep)
     check_bootstrap(r,p,lock,deep,render)
