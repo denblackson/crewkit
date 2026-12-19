@@ -247,6 +247,21 @@ class RegistryTest(unittest.TestCase):
         self.assertIn("Worktree history", result.stderr)
         self.assertTrue(wt.exists())
 
+    def test_automatic_cleanup_refuses_unfinished_git_operation(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, _ = self.finish("codex", 32, "unfinished-merge")
+        def in_worktree(*args):
+            return subprocess.check_output(["git", "-C", str(wt), *args], text=True).strip()
+        head = in_worktree("rev-parse", "HEAD")
+        metadata = Path(in_worktree("rev-parse", "--absolute-git-dir"))
+        marker = metadata / "MERGE_HEAD"
+        marker.write_text(head + "\n")
+        result = self.command("cleanup", "codex", "32", "--automatic", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unfinished Git operation", result.stderr)
+        self.assertTrue(marker.exists())
+        self.assertTrue(wt.exists())
+
     def test_cleanup_refuses_unsafe_states(self):
         for name, kwargs in [("dirty", dict(dirty=True)), ("unmerged", dict(merged=False)), ("blocked", dict(status="BLOCKED"))]:
             with self.subTest(name):

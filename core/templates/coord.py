@@ -236,8 +236,14 @@ def check_automatic_cleanup(root, record, records):
         path = Path(other["worktree"]).resolve()
         if record["branch"] == other["branch"] or wt.is_relative_to(path) or path.is_relative_to(wt):
             raise ValueError("Another claim overlaps the worktree or branch")
-    if activity(wt)[1]:
-        raise ValueError("The worktree has an active Git lock")
+    code, git_dir = gitc(wt, "rev-parse", "--absolute-git-dir")
+    if code or not git_dir:
+        raise ValueError("Cannot verify the worktree Git directory")
+    metadata = Path(git_dir)
+    operation_markers = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge",
+                         "rebase-apply", "sequencer", "BISECT_LOG")
+    if any(metadata.glob("*.lock")) or any((metadata / name).exists() for name in operation_markers):
+        raise ValueError("The worktree has a Git lock or an unfinished Git operation")
     base = profile(root).get("base")
     if (protected(root, record["branch"]) or not isinstance(base, str) or base.startswith("-")
             or gitc(root, "merge-base", "--is-ancestor", "refs/heads/" + record["branch"], base)[0]):
