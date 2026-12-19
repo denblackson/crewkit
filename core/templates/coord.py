@@ -7,6 +7,7 @@ import datetime
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -187,6 +188,98 @@ def audit(directory, **fields):
         f.write(line + "\n")
         f.flush()
         os.fsync(f.fileno())
+
+
+def workspace_root(root):
+    # The override is machine-local. Keep the system temporary directory as the portable default.
+    code, configured = gitc(root, "config", "--local", "--get", "crewkit.workspace")
+    if code not in (0, 1):
+        raise ValueError("Cannot read the local crewkit.workspace setting")
+    return Path(configured) if configured else Path(tempfile.gettempdir()).resolve() / "crewkit-workspaces"
+
+
+def is_link(path):
+    info = path.lstat()
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def is_boundary(path, device):
+    return is_link(path) or os.path.ismount(path) or path.stat().st_dev != device
+
+
+def workspace_contains(workspace, path):
+    if (not workspace.is_absolute() or workspace == Path(workspace.anchor)
+            or not path.is_absolute() or path == workspace or not path.is_relative_to(workspace)):
+        return False
+    if workspace.resolve() != workspace or path.resolve() != path:
+        return False
+    if any(is_link(part) for part in (path, *path.parents) if part.exists()):
+        return False
+    device = workspace.stat().st_dev
+    return not any(is_boundary(part, device) for part in (path, *path.parents)
+                   if part != workspace and part.is_relative_to(workspace))
+
+
+def check_automatic_cleanup(root, record, records):
+    wt = Path(record["worktree"])
+    workspace = workspace_root(root)
+    if (record.get("adopted") or record.get("transfers") or record.get("temporary_workspace") != str(workspace)
+            or not wt.is_dir() or not workspace_contains(workspace, wt)):
+        raise ValueError("Automatic cleanup needs a task-created worktree in the original temporary workspace")
+    if Path.cwd().resolve().is_relative_to(wt):
+        raise ValueError("Run automatic cleanup from outside the target worktree")
+    for other in records.values():
+        if other is record:
+            continue
+        path = Path(other["worktree"]).resolve()
+        if record["branch"] == other["branch"] or wt.is_relative_to(path) or path.is_relative_to(wt):
+            raise ValueError("Another claim overlaps the worktree or branch")
+    if activity(wt)[1]:
+        raise ValueError("The worktree has an active Git lock")
+    base = profile(root).get("base")
+    if (protected(root, record["branch"]) or not isinstance(base, str) or base.startswith("-")
+            or gitc(root, "merge-base", "--is-ancestor", "refs/heads/" + record["branch"], base)[0]):
+        raise ValueError("The task branch tip is not verified reachable from the integrated base")
+
+    revisions = set()
+    commands = [
+        ("reflog", "show", "--format=%H", "HEAD"),
+        ("reflog", "show", "--format=%H", "refs/heads/" + record["branch"]),
+        ("for-each-ref", "--format=%(objectname)", "refs/worktree", "refs/rewritten", "refs/bisect"),
+    ]
+    for command in commands:
+        code, output = gitc(wt, *command)
+        if code:
+            raise ValueError("Worktree history could not be verified")
+        revisions.update(output.splitlines())
+    if any(gitc(root, "merge-base", "--is-ancestor", tip, base)[0] for tip in sorted(revisions)):
+        raise ValueError("Worktree history contains commits not verified reachable from the integrated base")
+
+    def unreadable(error):
+        raise error
+
+    device = wt.stat().st_dev
+    for folder, dirs, files in os.walk(wt, onerror=unreadable):
+        if any(is_boundary(Path(folder) / name, device) for name in dirs + files):
+            raise ValueError("Automatic cleanup refuses mounts, symbolic links and reparse points in a worktree")
+
+    code, entries = gitc(wt, "ls-files", "-v", "-z")
+    if code or any(entry and (entry[0].islower() or entry[0] == "S") for entry in entries.split("\0")):
+        raise ValueError("Automatic cleanup refuses hidden index entries or an unreadable index")
+    code, ignored = gitc(wt, "--no-optional-locks", "ls-files", "-o", "-i", "--exclude-standard", "-z")
+    if code or ignored:
+        raise ValueError("Automatic cleanup refuses ignored local files. Preserve evidence and remove only verified task scratch first.")
+
+
+def check_automatic_stubs(root, actions):
+    for cmd in actions:
+        if cmd[0] == "unlink":
+            stub = Path(cmd[1])
+            expected = f"Read and follow {root / stub.name} and {root / '.ai/WORKFLOW.md'} before issue work."
+            if is_link(stub) or stub.read_text(encoding="utf-8").splitlines() != [expected]:
+                raise ValueError("The untracked instruction file is not the generated worktree stub")
 
 
 def plan_cleanup(root, record, discard_ignored=False):
@@ -682,6 +775,7 @@ def main():
             p.add_argument("--reason", default="")
         if action == "cleanup":
             p.add_argument("--apply", action="store_true", help="Without it only the plan is printed")
+            p.add_argument("--automatic", action="store_true", help="Apply the task-owned workspace safety checks")
             p.add_argument("--force-branch", action="store_true", help="Authorized force delete, only after the plan verified the tip equals the merged PR head")
             p.add_argument("--discard-ignored", action="store_true", help="Authorized: also delete the worktree's Git-ignored local files (settings, packets, secrets) listed in the plan")
     args = parser.parse_args()
@@ -796,6 +890,10 @@ def main():
                     raise ValueError("Configure a verified base")
                 sha = git("rev-parse", "--verify", base + "^{commit}")
                 git("worktree", "add", "--no-track", "-b", record["branch"], record["worktree"], sha)
+                workspace = workspace_root(root)
+                if workspace_contains(workspace, Path(record["worktree"])):
+                    record["temporary_workspace"] = str(workspace)
+                    save(path, records)
                 if (root / ".ai/scripts/bootstrap.py").is_file():
                     subprocess.run([sys.executable, root / ".ai/scripts/bootstrap.py", record["worktree"]], check=True)
                     return
@@ -816,7 +914,13 @@ def main():
                         raise ValueError("Merge the recorded PR or obtain explicit human release")
                 del records[str(args.issue)]
             elif args.cmd == "cleanup":
+                if args.automatic and (args.discard_ignored or args.force_branch):
+                    raise ValueError("Automatic cleanup cannot discard ignored files or force-delete a branch")
+                if args.automatic:
+                    check_automatic_cleanup(root, record, records)
                 problems, actions, ignored = plan_cleanup(root, record, args.discard_ignored)
+                if args.automatic and not problems:
+                    check_automatic_stubs(root, actions)
                 print(json.dumps(dict(issue=args.issue, problems=problems, actions=actions, ignored_files=ignored,
                                       discard_ignored=args.discard_ignored, release_claim=not problems), indent=2))
                 if problems:
@@ -842,6 +946,9 @@ def main():
                     raise ValueError(f"Branch {kept} was not deleted by Git (not an ancestor, for example after a squash merge). "
                                      "The claim is kept. After the user authorizes it, rerun with --apply --force-branch.")
                 del records[str(args.issue)]
+                if args.automatic:
+                    finish = lambda: audit(directory, event="automatic-cleanup", issue=args.issue,
+                                           agent=args.agent, worktree=record["worktree"], branch=record["branch"])
             else:
                 if args.sync_branch:
                     state = git_state(record)
@@ -875,7 +982,7 @@ def main():
             try:
                 finish()
             except OSError as error:
-                print(f"warning: the transfer is recorded in the registry but the audit log could not be written: {error}", file=sys.stderr)
+                print(f"warning: the operation is recorded in the registry but the audit log could not be written: {error}", file=sys.stderr)
 
 
 if __name__ == "__main__":

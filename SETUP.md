@@ -37,6 +37,9 @@ No Python (manual path, essential workflow only):
 6. Ignore machine-local state in `.gitignore`: `.ai/claims/`, `.ai/tasks/`, `.ai/cache/`, `.ai/artifacts/`, `.claude/settings.local.json`. Shared AI files are committed by the user.
 7. Write `.ai/framework.manual.json` with the framework `git rev-parse HEAD` and the list of copied files, so a later Python run can replace them (move them aside, then `bootstrap`).
 
+## Temporary workspaces
+Use a dedicated task directory under the system temporary directory's `crewkit-workspaces` folder, or set `git config --local crewkit.workspace <absolute-temporary-directory>`. Keep existing provider-managed worktree requirements. A short dedicated path can help Windows tooling. Keep evidence and backups outside the workspace. See the rendered delivery policy for task ownership and cleanup checks.
+
 ## 6. Validate
 With Python: `doctor .` (add `--deep` for MCP). Without: confirm each copied file exists, every skill starts with frontmatter `name` and `description`, `AGENTS.md` has no `@@`, `CLAUDE.md` imports `AGENTS.md`, the profile parses, and `git status` shows only intended files.
 
