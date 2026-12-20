@@ -38,7 +38,7 @@ No Python (manual path, essential workflow only):
 7. Write `.ai/framework.manual.json` with the framework `git rev-parse HEAD` and the list of copied files, so a later Python run can replace them (move them aside, then `bootstrap`).
 
 ## Temporary workspaces
-Use a dedicated task directory under the system temporary directory's `crewkit-workspaces` folder, or set `git config --local crewkit.workspace <absolute-temporary-directory>`. Keep existing provider-managed worktree requirements. A short dedicated path can help Windows tooling. Keep evidence and backups outside the workspace. See the rendered delivery policy for task ownership and cleanup checks.
+The default root is the system temporary directory's `crewkit-workspaces` folder. Set `git config --local crewkit.workspace <absolute-temporary-directory>` to use a dedicated override. A short absolute path can help Windows tools. From an initialized project, use `python .ai/scripts/coord.py workspace clones TASK --create` to allocate a clone destination in that project's namespace. The `ci` and `temp` categories use the same command. Reserve and create linked worktrees through the existing coordinator. Keep durable evidence and backups outside the workspace. See the rendered delivery policy for identity, migration and clean-up rules.
 
 ## 6. Validate
 With Python: `doctor .` (add `--deep` for MCP). Without: confirm each copied file exists, every skill starts with frontmatter `name` and `description`, `AGENTS.md` has no `@@`, `CLAUDE.md` imports `AGENTS.md`, the profile parses, and `git status` shows only intended files.
