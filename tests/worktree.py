@@ -7,11 +7,11 @@ a=F/'scripts/crewkit.py'
 with tempfile.TemporaryDirectory() as tmp:
     path=Path(tmp)
     root=path/'test'
-    child=path/'linked'
     def run(*cmd,cwd=root):
         return subprocess.check_output(cmd,cwd=cwd,text=True,timeout=25)
     run('git','init','-q',root,cwd=path)
     run('git','config','crewkit.home',str(F))
+    run('git','config','crewkit.workspace',str(path/'workspace'))
     run('git','-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-qm','fixture')
     run('git','update-ref','refs/remotes/origin/develop','HEAD')
     run(sys.executable,a,'prepare',root)
@@ -23,10 +23,12 @@ with tempfile.TemporaryDirectory() as tmp:
     run('git','-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','track shared AI config')
     run('git','update-ref','refs/remotes/origin/develop','HEAD')
     spec=path/'spec.json'
-    spec.write_text(json.dumps([dict(issue=9001,worktree=str(child),scopes=['docs'])]))
+    spec.write_text(json.dumps([dict(issue=9001,scopes=['docs'])]))
     coord='.ai/scripts/coord.py'
     run(sys.executable,coord,'reserve','codex-test',spec)
     run(sys.executable,coord,'worktree','codex-test','9001')
+    child=Path(json.loads(run(sys.executable,coord,'list'))['9001']['worktree'])
+    assert child.is_relative_to(path/'workspace')
     assert json.loads(run(sys.executable,coord,'list',cwd=child))['9001']['agent']=='codex-test'
     assert not run('git','status','--porcelain',cwd=child)
     print(run(sys.executable,a,'doctor',child))

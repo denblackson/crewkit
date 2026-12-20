@@ -198,6 +198,49 @@ def workspace_root(root):
     return Path(configured) if configured else Path(tempfile.gettempdir()).resolve() / "crewkit-workspaces"
 
 
+WORKSPACE_KINDS = ("clones", "worktrees", "ci", "temp")
+
+
+def project_id(root):
+    # shared_root has already tied the primary checkout to Git's common directory.
+    location = os.path.normcase(str(root.resolve())).replace(os.sep, "/")
+    label = re.sub(r"[^a-z0-9]+", "-", root.name.casefold()).strip("-")[:40].rstrip("-") or "project"
+    return f"{label}-{hashlib.sha256(location.encode('utf-8')).hexdigest()[:12]}"
+
+
+def workspace_category(root, kind):
+    workspace = workspace_root(root)
+    if (not workspace.is_absolute() or workspace == Path(workspace.anchor)
+            or workspace.resolve() != workspace
+            or workspace.is_relative_to(root) or root.is_relative_to(workspace)):
+        raise ValueError("Configure a dedicated absolute workspace outside the primary checkout")
+    return workspace / project_id(root) / kind
+
+
+def workspace_task(root, kind, task):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,95}", task):
+        raise ValueError("Use a lowercase task slug of up to 96 characters")
+    target = workspace_category(root, kind) / ("task-" + task)
+    validate_workspace_target(root, target)
+    return target
+
+
+def validate_workspace_target(root, target):
+    workspace = workspace_root(root)
+    if target.resolve() != target:
+        raise ValueError("Workspace path resolves through a link or outside its lexical path")
+    for part in (target, *target.parents):
+        try:
+            linked = is_link(part)
+        except FileNotFoundError:
+            continue
+        if linked:
+            raise ValueError("Workspace path contains a symbolic link or reparse point")
+        if workspace.exists() and part != workspace and part.is_relative_to(workspace):
+            if os.path.ismount(part) or part.stat().st_dev != workspace.stat().st_dev:
+                raise ValueError("Workspace path crosses a mount or device boundary")
+
+
 def is_link(path):
     info = path.lstat()
     return stat.S_ISLNK(info.st_mode) or bool(
@@ -224,7 +267,8 @@ def workspace_contains(workspace, path):
 
 def check_automatic_cleanup(root, record, records):
     wt = Path(record["worktree"])
-    workspace = workspace_root(root)
+    workspace = workspace_category(root, "worktrees")
+    validate_workspace_target(root, wt)
     if (record.get("adopted") or record.get("transfers") or record.get("temporary_workspace") != str(workspace)
             or not wt.is_dir() or not workspace_contains(workspace, wt)):
         raise ValueError("Automatic cleanup needs a task-created worktree in the original temporary workspace")
@@ -759,12 +803,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd", required=True)
     report_commands(commands)
+    workspace = commands.add_parser("workspace", help="Resolve or allocate a project-scoped temporary directory")
+    workspace.add_argument("kind", choices=WORKSPACE_KINDS)
+    workspace.add_argument("task", nargs="?")
+    workspace.add_argument("--create", action="store_true", help="Create the task directory exclusively")
     commands.add_parser("list").add_argument("--verify", action="store_true", help="Add what Git reports for each claim (checked-out branch, dirty state)")
     for action in ("reserve", "update", "release", "worktree", "cleanup", "transfer"):
         p = commands.add_parser(action)
         p.add_argument("agent")
         if action == "reserve":
-            p.add_argument("spec", help="JSON file containing an array of issue/worktree/scopes objects")
+            p.add_argument("spec", help="JSON array of issue and scopes objects. Omit worktree for the managed path.")
         else:
             p.add_argument("issue", type=int)
         if action == "update":
@@ -785,11 +833,21 @@ def main():
             p.add_argument("--force-branch", action="store_true", help="Authorized force delete, only after the plan verified the tip equals the merged PR head")
             p.add_argument("--discard-ignored", action="store_true", help="Authorized: also delete the worktree's Git-ignored local files (settings, packets, secrets) listed in the plan")
     args = parser.parse_args()
-    if args.cmd not in ("list", "report") and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
+    if args.cmd not in ("list", "report", "workspace") and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
         raise ValueError("Use a lowercase session slug")
     if args.cmd == "report" and getattr(args, "agent", None) and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
         raise ValueError("Use a lowercase session slug")
     root = shared_root()
+    if args.cmd == "workspace":
+        category = workspace_category(root, args.kind)
+        target = workspace_task(root, args.kind, args.task) if args.task else category
+        validate_workspace_target(root, target)
+        if args.create:
+            if not args.task or args.kind == "worktrees":
+                raise ValueError("Create a named task directory, or use reserve and worktree for a linked worktree")
+            target.mkdir(parents=True, exist_ok=False)
+        print(json.dumps(dict(project_id=project_id(root), path=str(target), created=args.create)))
+        return
     if (root / ".ai/claims").resolve() != root / ".ai/claims":
         raise ValueError("Unsafe registry path")
     directory = root / ".ai/claims"
@@ -818,7 +876,9 @@ def main():
                 raise ValueError("Expected at least one reservation")
             for entry in batch:
                 n = entry["issue"]
-                wt = Path(entry["worktree"])
+                supplied = entry.get("worktree")
+                wt = Path(supplied) if supplied is not None else workspace_task(
+                    root, "worktrees", f"{args.agent}-issue-{n}")
                 if type(n) is not int or n < 1 or str(n) in records:
                     raise ValueError(f"Invalid or reserved issue: {n}")
                 if not isinstance(entry.get("existing", False), bool):
@@ -841,9 +901,9 @@ def main():
                             raise ValueError(f"Issue #{r['issue']} already claims this worktree or branch")
                     notes.append(dict(issue=n, adopted=str(wt), branch=branch, dirty=git_state(dict(worktree=str(wt), branch=branch))["dirty"]))
                 else:
-                    if not wt.is_absolute() or wt.exists():
-                        raise ValueError("Choose a new absolute worktree path")
-                    wt = wt.resolve()
+                    expected = workspace_task(root, "worktrees", f"{args.agent}-issue-{n}")
+                    if wt != expected or wt.exists():
+                        raise ValueError(f"Omit worktree or use the designated task path: {expected}")
                     for other in [root, *registered_worktrees(), *(Path(r["worktree"]) for r in records.values())]:
                         if wt.is_relative_to(other) or other.is_relative_to(wt):
                             raise ValueError(f"Worktree path overlaps {other}")
@@ -853,7 +913,8 @@ def main():
                 records[str(n)] = dict(issue=n, agent=args.agent, status="CLAIMED",
                     reserved_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                     branch=branch, worktree=str(wt),
-                    scopes=[scope(root, s) for s in scopes], pr=None, **(dict(adopted=True) if existing else {}))
+                    scopes=[scope(root, s) for s in scopes], pr=None,
+                    **(dict(adopted=True) if existing else dict(project_workspace=project_id(root))))
         else:
             record = records.get(str(args.issue))
             if not record or record["agent"] != args.agent:
@@ -895,9 +956,21 @@ def main():
                 if not base or base.startswith("-"):
                     raise ValueError("Configure a verified base")
                 sha = git("rev-parse", "--verify", base + "^{commit}")
-                git("worktree", "add", "--no-track", "-b", record["branch"], record["worktree"], sha)
-                workspace = workspace_root(root)
-                if workspace_contains(workspace, Path(record["worktree"])):
+                wt = Path(record["worktree"])
+                workspace = workspace_category(root, "worktrees")
+                if not record.get("project_workspace"):
+                    raise ValueError("Legacy reservation cannot create a new worktree. Coordinate a new managed reservation.")
+                validate_workspace_target(root, wt)
+                if record["project_workspace"] != project_id(root) or wt.parent != workspace:
+                    raise ValueError("Project workspace changed after reservation")
+                try:
+                    wt.lstat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    raise ValueError("Reserved worktree destination already exists")
+                git("worktree", "add", "--no-track", "-b", record["branch"], str(wt), sha)
+                if workspace_contains(workspace, wt):
                     record["temporary_workspace"] = str(workspace)
                     save(path, records)
                 if (root / ".ai/scripts/bootstrap.py").is_file():

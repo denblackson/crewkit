@@ -34,12 +34,19 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(source.count('GH = ["gh"]\n'), 1)
         self.script.write_text(source.replace('GH = ["gh"]\n', f"GH = {[sys.executable, str(stub), str(self.reply)]!r}\n"), encoding="utf-8")
         (self.root / ".git/info/exclude").write_text("*.local\nobj/\nbin/\n")
+        self.git("config", "--local", "crewkit.workspace", str(self.base / "workspace"))
 
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
 
+    def workspace(self, kind, task=None, *options, cwd=None):
+        args = ("workspace", kind) + ((task,) if task else ()) + options
+        result = self.command(*args, cwd=cwd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
     def entry(self, agent, issue, scope):
-        return dict(issue=issue, worktree=str(self.base / f"{agent}-{issue}"), scopes=[scope])
+        return dict(issue=issue, scopes=[scope])
 
     def command(self, *args, cwd=None):
         return subprocess.run([sys.executable, self.script, *args], cwd=cwd or self.root,
@@ -59,6 +66,89 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertFalse((self.peer / ".ai").exists())
 
+    def test_workspace_identity_shared_by_branches_and_worktrees(self):
+        primary = self.workspace("ci", "verify")
+        peer = self.workspace("ci", "verify", cwd=self.peer)
+        self.assertEqual(primary, peer)
+        self.git("switch", "-c", "identity-check")
+        self.assertEqual(self.workspace("ci", "verify"), primary)
+        self.assertEqual(Path(primary["path"]).parent.parent.name, primary["project_id"])
+        self.assertTrue(primary["project_id"].startswith("primary-"))
+
+    def test_workspace_names_collide_safely_and_cleanup_cannot_cross_projects(self):
+        same_name = self.base / "foreign" / self.root.name
+        same_name.parent.mkdir()
+        subprocess.run(["git", "clone", "-q", "--local", str(self.root), str(same_name)], check=True)
+        subprocess.run(["git", "-C", str(same_name), "config", "crewkit.workspace", str(self.base / "workspace")],
+                       check=True)
+        foreign = self.workspace("worktrees", "other", cwd=same_name)
+        self.assertNotEqual(foreign["project_id"], self.workspace("worktrees")["project_id"])
+        wt, _ = self.finish("codex", 33, "cross-project")
+        target = Path(foreign["path"])
+        target.mkdir(parents=True)
+        self.git("worktree", "move", str(wt), str(target.parent / "moved"))
+        moved = target.parent / "moved"
+        # Even with a registry entry pointing at the moved and registered checkout, cleanup must refuse it.
+        registry = self.root / ".ai/claims/active.json"
+        records = json.loads(registry.read_bytes())
+        records["33"]["worktree"] = str(moved)
+        registry.write_text(json.dumps(records))
+        refused = self.command("cleanup", "codex", "33", "--automatic", "--apply")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertTrue(moved.exists())
+
+    def test_workspace_default_and_invalid_root(self):
+        self.git("config", "--unset", "crewkit.workspace")
+        result = self.workspace("clones", "baseline")
+        expected = Path(tempfile.gettempdir()).resolve() / "crewkit-workspaces"
+        self.assertTrue(Path(result["path"]).is_relative_to(expected))
+        self.assertFalse(Path(result["path"]).exists())
+        for unsafe in ("relative", Path(self.root.anchor).as_posix(), str(self.root / "inside")):
+            self.git("config", "crewkit.workspace", unsafe)
+            self.assertNotEqual(self.command("workspace", "temp", "example", "--create").returncode, 0)
+
+    def test_workspace_concurrent_allocation_and_real_clone(self):
+        args = [sys.executable, self.script, "workspace", "clones", "paired", "--create"]
+        a = subprocess.Popen(args, cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        b = subprocess.Popen(args, cwd=self.peer, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        for process in (a, b):
+            process.communicate(timeout=15)
+        self.assertEqual(sorted([a.returncode, b.returncode]), [0, 1])
+        target = Path(self.workspace("clones", "paired")["path"])
+        subprocess.run(["git", "clone", "-q", "--local", str(self.root), str(target)], check=True)
+        self.assertTrue((target / ".git").is_dir())
+        self.assertFalse((self.root / ".ai/claims/active.json").exists())
+        self.assertNotEqual(self.command("workspace", "temp", "..", "--create").returncode, 0)
+
+    def test_workspace_rejects_reservation_outside_namespace(self):
+        spec = self.base / "outside.json"
+        spec.write_text(json.dumps([{"issue": 34, "scopes": ["docs"], "worktree": str(self.base / "wrong")}]))
+        result = self.command("reserve", "codex", spec)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("designated task path", result.stderr)
+        self.assertFalse((self.base / "wrong").exists())
+
+    def test_workspace_worktree_refuses_existing_destination_and_legacy_creation(self):
+        spec = self.base / "workspace-spec.json"
+        spec.write_text(json.dumps([self.entry("codex", 35, "docs")]))
+        self.assertEqual(self.command("reserve", "codex", spec).returncode, 0)
+        registry = self.root / ".ai/claims/active.json"
+        records = json.loads(registry.read_bytes())
+        target = Path(records["35"]["worktree"])
+        target.mkdir(parents=True)
+        result = self.command("worktree", "codex", "35")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already exists", result.stderr)
+        self.assertFalse((target / ".git").exists())
+        records["35"].pop("project_workspace")
+        outside = self.base / "legacy-missing"
+        records["35"]["worktree"] = str(outside)
+        registry.write_text(json.dumps(records))
+        result = self.command("worktree", "codex", "35")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Legacy reservation", result.stderr)
+        self.assertFalse(outside.exists())
+
     def test_same_issue(self):
         self.race((1, 1), ("docs/a", "docs/b"))
 
@@ -76,7 +166,7 @@ class RegistryTest(unittest.TestCase):
         spec.write_text(json.dumps([first, second]))
         self.assertEqual(self.command("reserve", "codex", spec).returncode, 0)
         self.assertEqual(self.command("worktree", "codex", "1").returncode, 0)
-        wt = Path(first["worktree"])
+        wt = Path(json.loads(self.command("list").stdout)["1"]["worktree"])
         self.assertTrue((wt / "CLAUDE.md").exists())
         self.assertEqual(len(json.loads(self.command("list", cwd=wt).stdout)), 2)
         self.assertNotEqual(self.command("update", "codex", "1", "--add-scope", "docs2/x").returncode, 0)
@@ -148,7 +238,6 @@ class RegistryTest(unittest.TestCase):
         self.assertNotIn("8", json.loads(self.command("list").stdout))
 
     def test_automatic_cleanup_removes_integrated_owned_worktree(self):
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
         wt, record = self.finish("codex", 24, "auto-scratch")
         plan = self.command("cleanup", "codex", "24", "--automatic")
         self.assertEqual(plan.returncode, 0, plan.stderr)
@@ -161,7 +250,12 @@ class RegistryTest(unittest.TestCase):
 
     def test_automatic_cleanup_protects_unrecorded_and_outside_worktrees(self):
         old, _ = self.finish("codex", 25, "historical")
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        registry = self.root / ".ai/claims/active.json"
+        records = json.loads(registry.read_bytes())
+        records["25"].pop("temporary_workspace")
+        registry.write_text(json.dumps(records))
+        refused = self.command("cleanup", "codex", "25", "--automatic", "--apply")
+        self.assertNotEqual(refused.returncode, 0)
         wt, _ = self.finish("codex", 26, "changed-workspace")
         self.git("config", "--local", "crewkit.workspace", str(self.base / "other-root"))
         for issue,path in [(25,old),(26,wt)]:
@@ -170,7 +264,6 @@ class RegistryTest(unittest.TestCase):
             self.assertTrue(path.exists())
 
     def test_automatic_cleanup_preserves_unintegrated_tip_and_local_files(self):
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
         wt, record = self.finish("codex", 27, "verify-branch", commit=True)
         args = ("cleanup", "codex", "27", "--automatic", "--apply")
         refused = self.command(*args)
@@ -185,7 +278,6 @@ class RegistryTest(unittest.TestCase):
         self.assertNotEqual(self.command(*args, "--force-branch").returncode, 0)
 
     def test_automatic_cleanup_refuses_link_inside_worktree(self):
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
         wt, _ = self.finish("codex", 28, "linked-content")
         target = self.base / "protected"
         target.mkdir()
@@ -212,7 +304,6 @@ class RegistryTest(unittest.TestCase):
                     link.unlink()
 
     def test_automatic_cleanup_preserves_ignored_build_evidence(self):
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
         wt, _ = self.finish("codex", 29, "hidden-evidence")
         (wt / "bin").mkdir()
         evidence = wt / "bin/validation.log"
@@ -223,7 +314,6 @@ class RegistryTest(unittest.TestCase):
         self.assertTrue(evidence.exists())
 
     def test_automatic_cleanup_refuses_hidden_index_entries(self):
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
         wt, task = self.finish("codex", 30, "hidden-index", commit=True)
         self.git("update-ref", "refs/remotes/origin/develop", task["branch"])
         subprocess.run(["git", "-C", str(wt), "update-index", "--assume-unchanged", "work.txt"], check=True)
@@ -234,7 +324,6 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual((wt / "work.txt").read_text(), "private change")
 
     def test_automatic_cleanup_preserves_detached_reflog_commits(self):
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
         wt, task = self.finish("codex", 31, "detached-history")
         def in_worktree(*args):
             subprocess.run(["git", "-C", str(wt), *args], check=True, capture_output=True)
@@ -248,7 +337,6 @@ class RegistryTest(unittest.TestCase):
         self.assertTrue(wt.exists())
 
     def test_automatic_cleanup_refuses_unfinished_git_operation(self):
-        self.git("config", "--local", "crewkit.workspace", str(self.base))
         wt, _ = self.finish("codex", 32, "unfinished-merge")
         def in_worktree(*args):
             return subprocess.check_output(["git", "-C", str(wt), *args], text=True).strip()
@@ -563,11 +651,11 @@ class RegistryTest(unittest.TestCase):
         self.assertIn("long-lived", result.stderr)
         # input types
         spec = self.base / "types.json"
-        spec.write_text(json.dumps([dict(issue=175, worktree=str(self.base / "t175"), scopes=[1])]))
+        spec.write_text(json.dumps([dict(issue=175, scopes=[1])]))
         result = self.command("reserve", "claude", spec)
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("Traceback", result.stderr)
-        spec.write_text(json.dumps([dict(issue=175, worktree=str(self.base / "t175"), scopes=["u175"], existing="true")]))
+        spec.write_text(json.dumps([dict(issue=175, scopes=["u175"], existing="true")]))
         self.assertIn("true or false", self.command("reserve", "claude", spec).stderr)
 
     def test_audit_is_one_line_per_event_and_failures_do_not_half_apply(self):
@@ -652,24 +740,24 @@ class RegistryTest(unittest.TestCase):
     def test_ai_scopes_for_infrastructure_maintenance(self):
         spec = self.base / "ai.json"
         for ok in (".ai/policies", ".AI/project/skills/a", ".ai\\project.json", ".agents/skills", ".claude/skills", "AGENTS.md"):
-            spec.write_text(json.dumps([dict(issue=60, worktree=str(self.base / "ai60"), scopes=[ok])]))
+            spec.write_text(json.dumps([dict(issue=60, scopes=[ok])]))
             result = self.command("reserve", "claude", spec)
             self.assertEqual(result.returncode, 0, (ok, result.stderr))
             self.command("release", "claude", "60", "--human-authorized")
         for bad in (".ai", ".ai/", ".ai/claims", ".ai/claims/active.json", ".ai/tasks", ".ai/cache/x", ".ai/artifacts", ".git", ".git/hooks", "."):
-            spec.write_text(json.dumps([dict(issue=61, worktree=str(self.base / "ai61"), scopes=[bad])]))
+            spec.write_text(json.dumps([dict(issue=61, scopes=[bad])]))
             self.assertNotEqual(self.command("reserve", "claude", spec).returncode, 0, bad)
         self.assertEqual(self.records(), {})
 
     def test_ai_scopes_conflict_like_any_other(self):
         first, second = self.base / "a.json", self.base / "b.json"
-        first.write_text(json.dumps([dict(issue=62, worktree=str(self.base / "ai62"), scopes=[".ai/policies"])]))
-        second.write_text(json.dumps([dict(issue=63, worktree=str(self.base / "ai63"), scopes=[".AI/Policies/routing.md"])]))
+        first.write_text(json.dumps([dict(issue=62, scopes=[".ai/policies"])]))
+        second.write_text(json.dumps([dict(issue=63, scopes=[".AI/Policies/routing.md"])]))
         self.assertEqual(self.command("reserve", "claude", first).returncode, 0)
         conflict = self.command("reserve", "codex", second)
         self.assertNotEqual(conflict.returncode, 0)
         self.assertIn("Scope conflict", conflict.stderr)
-        second.write_text(json.dumps([dict(issue=63, worktree=str(self.base / "ai63"), scopes=[".ai/project/engineering.md"])]))
+        second.write_text(json.dumps([dict(issue=63, scopes=[".ai/project/engineering.md"])]))
         self.assertEqual(self.command("reserve", "codex", second).returncode, 0)
         self.assertNotEqual(self.command("update", "codex", "63", "--add-scope", ".ai/policies/delivery.md").returncode, 0)
         self.assertNotEqual(self.command("update", "codex", "63", "--add-scope", ".ai").returncode, 0)
