@@ -147,6 +147,121 @@ class RegistryTest(unittest.TestCase):
         self.assertNotIn(record["branch"], self.branches())
         self.assertNotIn("8", json.loads(self.command("list").stdout))
 
+    def test_automatic_cleanup_removes_integrated_owned_worktree(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, record = self.finish("codex", 24, "auto-scratch")
+        plan = self.command("cleanup", "codex", "24", "--automatic")
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        self.assertTrue(wt.exists())
+        done = self.command("cleanup", "codex", "24", "--automatic", "--apply")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertFalse(wt.exists())
+        self.assertNotIn(record["branch"], self.branches())
+        self.assertNotIn("24", json.loads(self.command("list").stdout))
+
+    def test_automatic_cleanup_protects_unrecorded_and_outside_worktrees(self):
+        old, _ = self.finish("codex", 25, "historical")
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, _ = self.finish("codex", 26, "changed-workspace")
+        self.git("config", "--local", "crewkit.workspace", str(self.base / "other-root"))
+        for issue,path in [(25,old),(26,wt)]:
+            plan = self.command("cleanup", "codex", str(issue), "--automatic", "--apply")
+            self.assertNotEqual(plan.returncode, 0)
+            self.assertTrue(path.exists())
+
+    def test_automatic_cleanup_preserves_unintegrated_tip_and_local_files(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, record = self.finish("codex", 27, "verify-branch", commit=True)
+        args = ("cleanup", "codex", "27", "--automatic", "--apply")
+        refused = self.command(*args)
+        self.assertIn("reachable", refused.stderr)
+        self.assertTrue(wt.exists())
+        self.git("update-ref", "refs/remotes/origin/develop", record["branch"])
+        (wt / "valuable.local").write_text("keep")
+        refused = self.command(*args)
+        self.assertIn("ignored local files", refused.stderr)
+        self.assertTrue((wt / "valuable.local").exists())
+        self.assertNotEqual(self.command(*args, "--discard-ignored").returncode, 0)
+        self.assertNotEqual(self.command(*args, "--force-branch").returncode, 0)
+
+    def test_automatic_cleanup_refuses_link_inside_worktree(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, _ = self.finish("codex", 28, "linked-content")
+        target = self.base / "protected"
+        target.mkdir()
+        (target / "valuable.txt").write_text("keep")
+        link = wt / "bin"
+        try:
+            if os.name == "nt":
+                result = subprocess.run(["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+                                        capture_output=True)
+                if result.returncode:
+                    self.skipTest("directory junction unavailable")
+            else:
+                link.symlink_to(target, target_is_directory=True)
+            result = self.command("cleanup", "codex", "28", "--automatic", "--apply")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("reparse points", result.stderr)
+            self.assertTrue((target / "valuable.txt").exists())
+            self.assertTrue(wt.exists())
+        finally:
+            if link.exists():
+                if os.name == "nt":
+                    link.rmdir()
+                else:
+                    link.unlink()
+
+    def test_automatic_cleanup_preserves_ignored_build_evidence(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, _ = self.finish("codex", 29, "hidden-evidence")
+        (wt / "bin").mkdir()
+        evidence = wt / "bin/validation.log"
+        evidence.write_text("verification to preserve")
+        result = self.command("cleanup", "codex", "29", "--automatic", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ignored local files", result.stderr)
+        self.assertTrue(evidence.exists())
+
+    def test_automatic_cleanup_refuses_hidden_index_entries(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, task = self.finish("codex", 30, "hidden-index", commit=True)
+        self.git("update-ref", "refs/remotes/origin/develop", task["branch"])
+        subprocess.run(["git", "-C", str(wt), "update-index", "--assume-unchanged", "work.txt"], check=True)
+        (wt / "work.txt").write_text("private change")
+        result = self.command("cleanup", "codex", "30", "--automatic", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("hidden index", result.stderr)
+        self.assertEqual((wt / "work.txt").read_text(), "private change")
+
+    def test_automatic_cleanup_preserves_detached_reflog_commits(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, task = self.finish("codex", 31, "detached-history")
+        def in_worktree(*args):
+            subprocess.run(["git", "-C", str(wt), *args], check=True, capture_output=True)
+        in_worktree("switch", "--detach")
+        in_worktree("-c", "user.name=Test", "-c", "user.email=t@e.invalid",
+                    "commit", "--allow-empty", "-m", "retained only by worktree reflog")
+        in_worktree("switch", task["branch"])
+        result = self.command("cleanup", "codex", "31", "--automatic", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Worktree history", result.stderr)
+        self.assertTrue(wt.exists())
+
+    def test_automatic_cleanup_refuses_unfinished_git_operation(self):
+        self.git("config", "--local", "crewkit.workspace", str(self.base))
+        wt, _ = self.finish("codex", 32, "unfinished-merge")
+        def in_worktree(*args):
+            return subprocess.check_output(["git", "-C", str(wt), *args], text=True).strip()
+        head = in_worktree("rev-parse", "HEAD")
+        metadata = Path(in_worktree("rev-parse", "--absolute-git-dir"))
+        marker = metadata / "MERGE_HEAD"
+        marker.write_text(head + "\n")
+        result = self.command("cleanup", "codex", "32", "--automatic", "--apply")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unfinished Git operation", result.stderr)
+        self.assertTrue(marker.exists())
+        self.assertTrue(wt.exists())
+
     def test_cleanup_refuses_unsafe_states(self):
         for name, kwargs in [("dirty", dict(dirty=True)), ("unmerged", dict(merged=False)), ("blocked", dict(status="BLOCKED"))]:
             with self.subTest(name):
