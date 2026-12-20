@@ -1,7 +1,7 @@
 # Collaborative routing
 Select only needed crewkit stages. Record owner/session, scope, base SHA, acceptance refs, decisions, checks, skipped stages with reasons and next action in one ignored .ai/tasks/<id>.json using .ai/packet.json. Create it when the task is accepted and update it at each checkpoint the route has (ownership and acceptance, design approved, implementation milestone, verification result, review findings, delivery ready), one short write each, so a stopped or transferred session can resume from it. Keep durable knowledge in docs, backlog on its tracker. No transcripts, credentials or private reasoning.
 - Explanation → targeted context if needed → answer. Audit → scoped findings, evidence and decisions only.
-- Quick typo or trivial fix → execute, targeted verify, deliver. No grill, architecture, full graph rebuild or dual review.
+- Quick low-risk, reversible correction → execute, targeted verify, deliver. Use the root instructions and relevant project guidance already available. Load only missing context. Do not load stage skills, graph or unrelated checks by default. Keep applicable authorization, ownership and review gates.
 - Ready issue → ownership and acceptance, context, execute, verify, knowledge-sync if relevant, deliver. Skip duplicate specs and tickets.
 - Feature → context, design only for gaps, approved spec and tickets if needed, then execute, verify, sync and deliver.
 - Cross-boundary, auth, contracts, concurrency, migration → Careful minimum. Impact and architect before implementation, explicit design decision, isolated execution, integration, independent review and security where sensitive. Critical for breaking, destructive or production work. Require explicit permission, tested recovery and rollback proof first.

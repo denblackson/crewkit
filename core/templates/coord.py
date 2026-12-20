@@ -851,13 +851,13 @@ def main():
     if (root / ".ai/claims").resolve() != root / ".ai/claims":
         raise ValueError("Unsafe registry path")
     directory = root / ".ai/claims"
-    directory.mkdir(parents=True, exist_ok=True)
     path = directory / "active.json"
-    if args.cmd == "report":
-        return report_main(args, root, directory, load(path))
     if args.cmd == "list":
-        # No lock: the registry is replaced atomically, so a read is always whole, and git work never holds up other agents.
-        records = load(path)
+        # Registry replacements are atomic. A lookup needs neither a lock nor write access.
+        try:
+            records = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            records = {}
         if args.verify:
             def verified(record):
                 try:
@@ -867,6 +867,9 @@ def main():
             records = {k: verified(v) for k, v in records.items()}
         print(json.dumps(records, indent=2, ensure_ascii=False))
         return
+    directory.mkdir(parents=True, exist_ok=True)
+    if args.cmd == "report":
+        return report_main(args, root, directory, load(path))
     with locked(directory):
         records = load(path)
         begin, finish, notes = None, None, []
