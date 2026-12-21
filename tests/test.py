@@ -39,6 +39,87 @@ class Suite(unittest.TestCase):
         path.write_bytes(data)
         self.cli('rollback','--backup',Path(before).name)
         self.assertFalse(path.exists())
+    def test_opt_in_model_routing_generation(self):
+        """Static policy and adapter contract; executes neither provider."""
+        self.cli('prepare')
+        self.cli('bootstrap')
+        routing = (self.p/'.ai/policies/routing.md').read_text(encoding='utf8')
+        delivery = (self.p/'.ai/policies/delivery.md').read_text(encoding='utf8')
+        for rule in (
+            'only when the user explicitly opts in',
+            'Keep trivial tasks with the owner unless an independent gate applies',
+            'Economy: bounded evidence collection',
+            'security risk, reasoning required, verification difficulty',
+            'routine independent review of a bounded change',
+            'Advanced: material ambiguity, cross-component reasoning, or difficult verification',
+            'Independence is a delivery requirement at every applicable tier',
+            'assignment-specific reason for higher capability or effort',
+            'Critical: security-sensitive, destructive, production or breaking-change',
+            'Apply the highest matching minimum',
+            'Keep existing user-selected models and explicit model or effort overrides',
+            'controls the user left open',
+            'If an explicit user choice is unavailable, pause the assignment',
+            'unless the user already authorized an eligible alternative',
+            'If a CrewKit-selected model or effort is unavailable, use a supported eligible alternative',
+            'Never silently downgrade Critical work',
+            'any required gate blocked',
+            'establish eligible effective settings before dispatch',
+            'A requested model alone is insufficient',
+            'substitution leaves eligibility unverified',
+            'until eligible independent review is established',
+            'No nested CLI sessions',
+        ):
+            self.assertIn(rule, routing)
+        for rule in ('resolved model and effort', 'missing runtime evidence unverified',
+                     'static configuration checks distinct from execution evidence',
+                     'do not send a separate model-routing notification',
+                     'Never substitute self-review for required independence'):
+            self.assertIn(rule, delivery)
+        tiers = [line for line in routing.splitlines() if line.startswith(('- Balanced:', '- Advanced:'))]
+        self.assertEqual(len(tiers), 2)
+        self.assertIn('routine independent review', tiers[0])
+        self.assertNotIn('independent review', tiers[1])
+        for rule in (
+            'prefer native continuation with the same independent reviewer',
+            'the original review basis remains valid',
+            'the modified diff and affected checks can be supplied clearly',
+            'no security or policy requirement calls for fresh review',
+            'remain independent of implementation and eligible for the revised assignment',
+            'if independence or context is invalidated',
+            'scope changes materially, fresh review is required, or native continuation is unavailable',
+            'Leave any required gate blocked until eligible independent review is established',
+            'Reuse those inputs to avoid rediscovering unchanged context',
+            'revision or relevant inputs, command and environment still match',
+            'Run each mandatory check that lacks reusable evidence',
+            'Rerun affected checks and any check whose evidence is incomplete',
+        ):
+            self.assertIn(rule, delivery)
+        codex_roles = self.p/'.codex/agents'
+        claude_roles = self.p/'.claude/agents'
+        self.assertTrue(list(codex_roles.glob('*.toml')))
+        self.assertEqual({p.stem for p in codex_roles.glob('*.toml')},
+                         {p.stem for p in claude_roles.glob('*.md')})
+        self.assertIn('.codex/agents/<role>.toml', routing)
+        self.assertIn('.claude/agents/<role>.md', routing)
+        for path in codex_roles.glob('*.toml'):
+            with self.subTest(role=path.stem):
+                codex = path.read_text(encoding='utf8')
+                config = tomllib.loads(codex)
+                self.assertNotIn('model', config)
+                self.assertNotIn('model_reasoning_effort', config)
+                claude = (claude_roles/f'{path.stem}.md').read_text(encoding='utf8')
+                _, header, body = claude.split('---', 2)
+                self.assertNotRegex(header, r'(?m)^\s*(model|effort)\s*:')
+                self.assertEqual(config['developer_instructions'].strip(), body.strip())
+                self.assertIn('native spawn model and reasoning controls', codex)
+                self.assertIn('role fields take precedence', codex)
+                self.assertIn('native Agent model alias', header)
+                self.assertIn('allowlists can override or substitute', header)
+                for adapter in (codex, header):
+                    self.assertIn('only after canonical opt-in', adapter)
+                    self.assertIn('eligible inheritance', adapter.replace('# ', '').replace('\n', ' '))
+                    self.assertIn('mark the resolution unverified', adapter)
+
     def test_tracked_shared_config(self):
         self.cli('prepare')
         self.cli('bootstrap')

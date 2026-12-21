@@ -1,3 +1,14 @@
+# Model selection (for First Mate, only after canonical opt-in):
+# Use native spawn model and reasoning controls when exposed. Local CLI custom
+# roles may set model and model_reasoning_effort. The role fields take precedence
+# over explicit spawn values, then agent defaults, then parent settings. A new
+# model without a requested/configured effort may use its own default effort.
+# Examples if available: gpt-6-luna (Economy), gpt-6.2-sol (Balanced),
+# gpt-6.3-astra (Advanced or Critical, with eligible effort). Check the active
+# provider's inventory and effort support. Host inventory may differ from CLI.
+# Preserve existing settings. If native spawn controls are absent, use only
+# an eligible existing static role or eligible inheritance. Record resolved
+# model and effort when surfaced; otherwise mark the resolution unverified.
 name = $name
 description = $description
 $restriction
