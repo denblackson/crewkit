@@ -149,6 +149,19 @@ class RegistryTest(unittest.TestCase):
         self.assertIn("Legacy reservation", result.stderr)
         self.assertFalse(outside.exists())
 
+    def test_list_does_not_create_registry_and_invalid_state_fails_closed(self):
+        for cwd in (self.root, self.peer):
+            result = self.command("list", "--verify", cwd=cwd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout), {})
+        directory = self.root / ".ai/claims"
+        self.assertFalse(directory.exists())
+        directory.mkdir()
+        (directory / "active.json").write_text("{")
+        result = self.command("list")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(result.stdout.strip())
+
     def test_same_issue(self):
         self.race((1, 1), ("docs/a", "docs/b"))
 
