@@ -1033,7 +1033,10 @@ Retry policy for refunds.
         self.assertIn('GH = ["gh"]', source)
         self.assertNotIn("CREWKIT", source)
         self.assertNotIn("getenv", source)
-        self.assertEqual(source.count("os.environ"), 1)     # only to remove GH_REPO and GH_HOST before asking gh
+        # os.environ is read only to remove GH_REPO and GH_HOST before asking gh, and set only to stop Windows from finding
+        # git or gh in the current directory.
+        self.assertEqual(source.count("os.environ"), 2)
+        self.assertIn('os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")', source)
 
 
 if __name__ == "__main__":
