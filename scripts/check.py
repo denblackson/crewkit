@@ -11,7 +11,7 @@ commands=json.loads((P/'.ai/project.json').read_bytes())['commands']
 if len(sys.argv)!=2 or sys.argv[1] not in commands:sys.exit('Select one approved command: '+', '.join(commands))
 name=sys.argv[1]
 cmd=commands[name].copy()
-if os.name=='nt' and not os.path.dirname(cmd[0]):cmd[0]=crewkit.which_outside_cwd(cmd[0]) or cmd[0]  # absolute path: cmd.exe would look a bare npm.cmd up again in the project
+if os.name=='nt' and not os.path.dirname(cmd[0]) and (cmd[0]=='npm' or cmd[0].lower().endswith(('.cmd','.bat'))):cmd[0]=crewkit.which_outside_cwd(cmd[0]) or cmd[0]  # absolute path: cmd.exe would look a bare npm.cmd up again in the project
 def fingerprint():
     digest=hashlib.sha256()
     for item in sorted(set(subprocess.check_output(['git','ls-files','-z','--cached','--others','--exclude-standard']).split(b'\0'))):

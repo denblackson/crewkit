@@ -544,7 +544,8 @@ class ToolInventory(unittest.TestCase):
             (p/'local tool.bat').write_text('@exit /b 5\r\n')
             cmds={'bare':['git','--version'],'env':[sys.executable,'-c',mark],'local':['./local tool.bat'],'npm':['npm','--version']}
             (p/'.ai/project.json').write_text(json.dumps(dict(name='h',profiles=['base'],providers=['claude'],execution='multi',base=None,commands=cmds,skills=[],source_roots=[],sensitive=[],publish='explicit permission')))
-            for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,p],check=True,capture_output=True)
+            base={k:v for k,v in os.environ.items() if k!='CREWKIT_HOME'}      # so bootstrap records crewkit.home in git config
+            for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,p],check=True,capture_output=True,env=base)
             subprocess.run(['git','-c','user.name=t','-c','user.email=t@example.invalid','commit','-q','--allow-empty','-m','init'],cwd=p,check=True)
             (p/'npm.cmd').write_text('@echo PLANTED\r\n@exit /b 9\r\n')
             shutil.copy(Path(os.environ['SystemRoot'])/'System32/hostname.exe',p/'gh.exe')
