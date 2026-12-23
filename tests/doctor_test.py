@@ -56,6 +56,14 @@ class Doctor(unittest.TestCase):
         self.assertEqual(d['rc'],0,self.fails(d));self.assertEqual(d['summary']['FAIL'],0)
         for c in d['checks']:self.assertEqual(set(c),{'id','component','required','status','evidence','expected','actual','remediation','kind'})
         self.assertEqual(self.st(d,'LK06'),'PASS');self.assertEqual(self.st(d,'FW05'),'PASS')
+    def test_policy_files_are_read_separately_and_lazily(self):
+        for n in ('AGENTS.md','.claude/CLAUDE.md','.claude/rules/global-rules.md'):
+            self.assertTrue((self.p/n).exists(),n)
+        a=(self.p/'AGENTS.md').read_text(encoding='utf-8')
+        for s in ('.ai/project.json','.ai/engineering.md','.ai/policies/routing.md','do not concatenate them into one shell output','A bounded read of the relevant section is enough','read the missing part before the governed action',
+                  'A truncated read is not loaded guidance','Read only the applicable project engineering instructions','Follow applicable delivery and security guidance'):
+            self.assertIn(s,a)
+        self.assertNotIn('@.ai/policies',a+(self.p/'.claude/CLAUDE.md').read_text(encoding='utf-8'))
     def test_workflow_readiness_is_relative_to_the_workflow(self):
         base=self.doc();css=self.doc('--workflow','css-only');ui=self.doc('--workflow','ui-smoke')
         self.assertEqual(css['readiness'],base['readiness'],'a workflow that needs no optional tool changes nothing')
