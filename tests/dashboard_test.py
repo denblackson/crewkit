@@ -184,13 +184,13 @@ class PageTest(unittest.TestCase):
 
     def test_a_file_that_cannot_be_read_now_is_not_called_damaged(self):
         self.put({"1": claim(1)}, {"R": report("R")})
-        for error in (PermissionError("in use"), FileNotFoundError("being replaced")):
-            for method in ("read_bytes", "stat"):
+        busy, replaced = PermissionError("in use"), FileNotFoundError("being replaced")
+        for error, methods in ((busy, ("read_bytes", "stat")), (replaced, ("read_bytes",))):
+            for method in methods:
                 real, calls = getattr(Path, method), []
 
                 def refuse(path, *args, **options):
-                    # exists() also calls stat: let that first one through
-                    if path.name == "active.json" and (method == "read_bytes" or sys._getframe(1).f_code.co_name == "briefly"):
+                    if path.name == "active.json":
                         calls.append(1)
                         if len(calls) <= refuse.times:
                             raise error
@@ -206,6 +206,21 @@ class PageTest(unittest.TestCase):
                     self.assertNotIn("Restore", source)
                     self.assertNotIn("Nobody has reserved", source)
                     self.assertIn("<b>?</b>All claims", source)
+
+    def test_a_file_missing_for_a_moment_is_not_called_missing(self):
+        self.put({"1": claim(1)}, {"R": report("R")})
+        real, calls = Path.stat, []
+
+        def refuse(path, *args, **options):
+            if path.name in ("active.json", "reports.json"):
+                calls.append(path.name)
+                if calls.count(path.name) <= 2:
+                    raise FileNotFoundError("being replaced")
+            return real(path, *args, **options)
+        with mock.patch.object(Path, "stat", refuse), mock.patch.object(dashboard.time, "sleep"):
+            source, problems = dashboard.page(self.claims)
+        self.assertEqual(problems, [])
+        self.assertIn("codex/issue-1", Tags(source).sections["claims"])
 
     def test_a_lost_report_index_is_not_an_empty_one(self):
         (self.claims / "reports").mkdir()
@@ -250,6 +265,7 @@ class PageTest(unittest.TestCase):
         old = next(a for t, a in Tags(source).tags if a.get("id") == "old")
         self.assertNotIn("hidden", old, "without the script the warning stays visible")
         self.assertIn("<60000", dashboard.SCRIPT)
+        self.assertIn("setInterval(age,", dashboard.SCRIPT, "the warning must appear while a reload is held")
         self.assertLess(dashboard.HEARTBEAT + 15 + 5, 60, "a watched page is never called old")
 
 
@@ -261,7 +277,9 @@ class WatchTest(unittest.TestCase):
             active.write_text("{}")
             steps = {2: lambda: active.write_text(json.dumps({"8": claim(8)})), 30: active.unlink}
 
-            def sleep(_):
+            def sleep(seconds):
+                if seconds < 1:         # a short retry of one file, not a round of the watcher
+                    return
                 clock[0] += 1
                 rounds = int(clock[0]) - 100
                 steps.get(rounds, lambda: None)()
@@ -291,7 +309,9 @@ class WatchTest(unittest.TestCase):
             (claims / "active.json").write_text(json.dumps({"8": claim(8)}))
             results = iter([("busy", ["active.json " + dashboard.BUSY]), ("good", []), ("late", [])])
 
-            def sleep(_):
+            def sleep(seconds):
+                if seconds < 1:         # a short retry of one file, not a round of the watcher
+                    return
                 rounds.append(target.read_text(encoding="utf-8"))
                 if len(rounds) == 2:
                     shutil.rmtree(target.parent)
@@ -303,6 +323,27 @@ class WatchTest(unittest.TestCase):
                 with self.assertRaises(KeyboardInterrupt):
                     dashboard.watch(claims, target)
             self.assertEqual(rounds, ["busy", "good", "late"])
+
+
+    def test_writes_the_project_list_again_after_it_was_lost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            claims, boards, found = Path(tmp) / "claims", Path(tmp) / "projects", []
+            claims.mkdir()
+            (claims / "active.json").write_text("{}")
+
+            def sleep(seconds):
+                if seconds < 1:         # a short retry of one file, not a round of the watcher
+                    return
+                found.append((boards / "index.html").exists())
+                shutil.rmtree(boards)
+                (claims / "active.json").write_text(json.dumps({"8": claim(8)}))
+                if len(found) == 2:
+                    raise KeyboardInterrupt
+            fake = mock.Mock(monotonic=lambda: 100.0, sleep=sleep)
+            with mock.patch.object(dashboard, "time", fake), mock.patch.object(dashboard, "BOARDS", boards):
+                with self.assertRaises(KeyboardInterrupt):
+                    dashboard.watch(claims, boards / "one" / dashboard.PAGE, index=True)
+            self.assertEqual(found, [True, True])
 
 
 class CommandTest(unittest.TestCase):

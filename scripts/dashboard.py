@@ -122,11 +122,13 @@ def briefly(action):
 
 def read(path):
     """(records or None, problem, modification time) of one registry file."""
-    if not path.exists():
-        return None, "missing", None
     changed = None
     try:
-        changed = datetime.datetime.fromtimestamp(briefly(path.stat).st_mtime, datetime.timezone.utc).isoformat()
+        try:
+            found = briefly(path.stat)
+        except FileNotFoundError:       # still absent after the retries, so not a file being replaced
+            return None, "missing", None
+        changed = datetime.datetime.fromtimestamp(found.st_mtime, datetime.timezone.utc).isoformat()
         data = json.loads(briefly(path.read_bytes).decode("utf-8"))     # as strict as coord.py: no other encoding, no BOM
         if isinstance(data, dict):
             return data, None, changed
@@ -322,7 +324,7 @@ def write_index():
     write(BOARDS / "index.html", document("CrewKit projects", f"<h1>CrewKit projects</h1><ul>{links}</ul>"))
 
 
-def watch(directory, target):
+def watch(directory, target, index=False):
     """Redraw on every registry change, and every HEARTBEAT seconds so an open page can tell that the watcher is alive."""
     seen, drawn = None, 0
     while True:
@@ -331,6 +333,8 @@ def watch(directory, target):
             if found != seen or time.monotonic() - drawn >= HEARTBEAT:
                 content, problems = page(directory)
                 write(target, content)
+                if index:
+                    write_index()
                 seen, drawn = None if any(BUSY in p for p in problems) else found, time.monotonic()
         except OSError as error:            # a file being replaced, or a full disk: keep watching
             print(f"warning: not redrawn, trying again: {error}", file=sys.stderr, flush=True)
@@ -363,7 +367,7 @@ def main(project, watching=False, opening=False):
             webbrowser.open(target.as_uri())
         if watching:
             print("Watching the registry. Press Ctrl+C to stop.", flush=True)
-            watch(directory, target)
+            watch(directory, target, index=True)
         return 1 if problems else 0
     except KeyboardInterrupt:
         return 0
