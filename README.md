@@ -44,7 +44,7 @@ The page is `projects/<project>/dashboard.html` in this CrewKit checkout, and `p
 - `--open` opens the page in the default browser.
 - `--watch` keeps running and redraws the page when the registry changes. An open page reloads every 15 seconds. Without a running watcher the page says that it is old, one minute after it was drawn. Use one watcher per project and stop it with Ctrl+C.
 
-The command exits with 1 when the registry is missing or damaged, and the page says what is wrong.
+The command exits with 1 when the claims registry is missing, when a registry file is damaged or cannot be read, or when ROOT is not a Git repository. For a registry problem the page says what is wrong.
 
 ## Set up another project
 

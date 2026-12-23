@@ -23,6 +23,7 @@ import coord  # noqa: E402  (coord.py also stops Windows from finding git in the
 BOARDS = F / "projects"
 HEARTBEAT = 20      # seconds between redraws by --watch without a change. The page calls itself old after 60 (see SCRIPT)
 PAGE = "dashboard.html"
+BUSY = "cannot be read right now"      # a passing failure, not damage: the reader must not restore anything
 STATUSES = {"BLOCKED": "Blocked", "IN_PROGRESS": "In progress", "CLAIMED": "Claimed", "COMPLETED": "Completed"}
 
 STYLE = """
@@ -69,13 +70,19 @@ footer{margin-top:2.5rem;padding-top:.75rem;border-top:1px solid var(--line)}
 # Ages are worked out in the browser, so they stay right when the registry, and so the page, has not changed for hours.
 # A reload waits while the reader is selecting text or using the keyboard, but for two minutes at most.
 SCRIPT = """
-for(const t of document.querySelectorAll('time')){
-  const s=Math.max(0,(Date.now()-new Date(t.dateTime))/1000),full=t.textContent;
-  const age=s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<172800?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' days ago';
-  if(t.className)t.textContent=full+' ('+age+')';else{t.textContent=age;t.title=full}
-}
+const times=[...document.querySelectorAll('time')].map(t=>[t,t.textContent]);
 const old=document.getElementById('old');
-if(old)old.hidden=Date.now()-new Date(old.querySelector('time').dateTime)<60000;
+const show=(t,text)=>{if(t.textContent!==text)t.textContent=text};
+const age=()=>{
+  for(const [t,full] of times){
+    const s=Math.max(0,(Date.now()-new Date(t.dateTime))/1000);
+    const ago=s<60?'just now':s<3600?Math.floor(s/60)+' min ago':s<172800?Math.floor(s/3600)+' h ago':Math.floor(s/86400)+' days ago';
+    if(t.className)show(t,full+' ('+ago+')');else{show(t,ago);t.title=full}
+  }
+  if(old)old.hidden=Date.now()-new Date(old.querySelector('time').dateTime)<60000;
+};
+age();
+setInterval(age,5000);
 const more=document.querySelector('details');
 try{if(more){more.open=sessionStorage.more==='1';more.addEventListener('toggle',()=>{sessionStorage.more=more.open?'1':'0'})}}catch{}
 let held=0;
@@ -119,12 +126,14 @@ def read(path):
         return None, "missing", None
     changed = None
     try:
-        changed = datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat()
-        data = json.loads(briefly(path.read_bytes))
+        changed = datetime.datetime.fromtimestamp(briefly(path.stat).st_mtime, datetime.timezone.utc).isoformat()
+        data = json.loads(briefly(path.read_bytes).decode("utf-8"))     # as strict as coord.py: no other encoding, no BOM
         if isinstance(data, dict):
             return data, None, changed
         return None, "it is not a JSON object", changed
-    except (OSError, ValueError, RecursionError) as error:
+    except OSError as error:
+        return None, f"{BUSY} ({type(error).__name__}: {error})", changed
+    except (ValueError, RecursionError) as error:
         return None, f"{type(error).__name__}: {error}", changed
 
 
@@ -132,7 +141,7 @@ def github(root):
     """Link to an issue or pull request of the repository named in project.json, or plain text without one."""
     try:
         base = "https://github.com/" + coord.valid_repo(coord.profile(root).get("repository"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, RecursionError):
         base = None
 
     def link(kind, number):
@@ -155,7 +164,7 @@ def claim_item(claim, link):
 def report_item(report, link, waiting):
     issue = link("issues", report["issue"]) + " " if report.get("issue") else ""
     route = (report.get("processed") or {}).get("route") if waiting == "you" else ""
-    note = f'<p>{text(str(route)[:300])}</p>' if route else ""
+    note = f'<p>{text(route)}</p>' if route else ""
     tail = "" if waiting == "you" else f" Waiting for {text(waiting)}."
     return (f'<li><p class="title">{issue}{text(report.get("title"))}</p>{note}'
             f'<p class="meta">{text(report.get("kind"))} from {text(report.get("agent"))}, {when(report.get("created_at"))}.{tail}</p>'
@@ -206,15 +215,22 @@ def page(directory):
     link = github(root)
     claims, claims_problem, claims_changed = read(directory / "active.json")
     index, index_problem, index_changed = read(directory / "reports.json")
-    if index_problem == "missing":              # normal until the first report
-        index, index_problem = {}, None
     problems = []
+    if index_problem == "missing" and any((directory / "reports").glob("*.md")):
+        problems.append(f"There are report files but no {directory / 'reports.json'}, so reports and decisions cannot be shown. Restore the file.")
+        index_problem = None
+    elif index_problem == "missing":            # normal until the first report
+        index, index_problem = {}, None
     if claims_problem == "missing":
         problems.append(f"There is no claims registry at {directory / 'active.json'}. That is normal before the first reservation. "
                         "Otherwise restore the file.")
+    elif claims_problem and claims_problem.startswith(BUSY):
+        problems.append(f"active.json {claims_problem}. Claims are not shown until it can be read again.")
     elif claims_problem:
         problems.append(f"active.json is damaged, so claims cannot be shown ({claims_problem}). Restore it, do not edit it by hand.")
-    if index_problem:
+    if index_problem and index_problem.startswith(BUSY):
+        problems.append(f"reports.json {index_problem}. Reports and decisions are not shown until it can be read again.")
+    elif index_problem:
         problems.append(f"reports.json is damaged, so reports and decisions cannot be shown ({index_problem}). Restore it, do not edit it by hand.")
 
     rows = [c for c in (claims or {}).values() if isinstance(c, dict)]
@@ -283,6 +299,7 @@ To keep the page current, run <code>{esc(command)}</code></p>
 def write(path, content):
     """Replace the page in one step, so a browser never loads half of it."""
     tmp = None
+    path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, prefix="dashboard-", suffix=".tmp", delete=False) as f:
             tmp = Path(f.name)
@@ -312,8 +329,9 @@ def watch(directory, target):
         try:
             found = stamp(directory)        # taken before drawing: a change during the draw is seen on the next round
             if found != seen or time.monotonic() - drawn >= HEARTBEAT:
-                write(target, page(directory)[0])
-                seen, drawn = found, time.monotonic()
+                content, problems = page(directory)
+                write(target, content)
+                seen, drawn = None if any(BUSY in p for p in problems) else found, time.monotonic()
         except OSError as error:            # a file being replaced, or a full disk: keep watching
             print(f"warning: not redrawn, trying again: {error}", file=sys.stderr, flush=True)
         time.sleep(1)
@@ -329,10 +347,14 @@ def main(project, watching=False, opening=False):
         if directory.resolve() != directory:
             raise ValueError("Unsafe registry path")
         target = BOARDS / coord.project_id(root) / PAGE
-        target.parent.mkdir(parents=True, exist_ok=True)
         content, problems = page(directory)
-        write(target, content)
-        write_index()
+        try:
+            write(target, content)
+            write_index()
+        except OSError as error:
+            if not watching:
+                raise
+            problems.append(f"warning: not drawn, trying again: {error}")
         print(target, flush=True)
         for problem in problems:
             print(problem, file=sys.stderr, flush=True)

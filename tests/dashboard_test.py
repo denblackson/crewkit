@@ -1,6 +1,7 @@
 """The local dashboard: rendering, escaping, damaged input, atomic write, location and watching."""
 from html.parser import HTMLParser
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -167,7 +168,7 @@ class PageTest(unittest.TestCase):
         self.assertNotIn("Nobody has reserved", source)
 
     def test_damaged_registry_is_an_error_and_never_an_empty_list(self):
-        for raw in (b'{"1": ', b"[]", b"\xff\xfe", b"", b"[" * 200000):
+        for raw in (b'{"1": ', b"[]", b"\xff\xfe", b"\xef\xbb\xbf{}", b"", b"[" * 200000):
             with self.subTest(raw=raw[:8]):
                 self.put(raw, {"R-1": report("R-1")})
                 source, problems = self.draw()
@@ -180,6 +181,50 @@ class PageTest(unittest.TestCase):
                 self.assertIn("reports.json is damaged", problems[0])
                 self.assertNotIn("No decisions are waiting", source)
                 self.assertIn("codex/issue-1", Tags(source).sections["claims"])
+
+    def test_a_file_that_cannot_be_read_now_is_not_called_damaged(self):
+        self.put({"1": claim(1)}, {"R": report("R")})
+        for error in (PermissionError("in use"), FileNotFoundError("being replaced")):
+            for method in ("read_bytes", "stat"):
+                real, calls = getattr(Path, method), []
+
+                def refuse(path, *args, **options):
+                    # exists() also calls stat: let that first one through
+                    if path.name == "active.json" and (method == "read_bytes" or sys._getframe(1).f_code.co_name == "briefly"):
+                        calls.append(1)
+                        if len(calls) <= refuse.times:
+                            raise error
+                    return real(path, *args, **options)
+                with self.subTest(error=error, method=method), mock.patch.object(Path, method, refuse), mock.patch.object(dashboard.time, "sleep"):
+                    refuse.times = 2
+                    self.assertEqual(dashboard.page(self.claims)[1], [], "a short failure is retried")
+                    calls.clear()
+                    refuse.times = 99
+                    source, problems = dashboard.page(self.claims)
+                    self.assertIn("active.json cannot be read right now", problems[0])
+                    self.assertNotIn("damaged", source)
+                    self.assertNotIn("Restore", source)
+                    self.assertNotIn("Nobody has reserved", source)
+                    self.assertIn("<b>?</b>All claims", source)
+
+    def test_a_lost_report_index_is_not_an_empty_one(self):
+        (self.claims / "reports").mkdir()
+        (self.claims / "reports/R-1.md").write_text("x")
+        self.put({})
+        source, problems = self.draw()
+        self.assertIn("report files but no", problems[0])
+        self.assertNotIn("No decisions are waiting", source)
+
+    def test_a_long_decision_note_is_shown_whole(self):
+        self.put({}, {"R": report("R", processed=dict(processed(True), route="a" * 990 + " or plan B"))})
+        self.assertIn("or plan B", Tags(self.draw()[0]).sections["decisions"])
+
+    def test_a_deeply_nested_profile_only_costs_the_links(self):
+        (self.root / ".ai/project.json").write_text("[" * 200000)
+        self.put({"1": claim(1)})
+        source, problems = self.draw()
+        self.assertEqual(problems, [])
+        self.assertNotIn("github.com", source)
 
     def test_malformed_records_are_counted_and_the_rest_is_shown(self):
         self.put({"1": claim(1), "2": "x", "3": {}}, {"a": report("R-ok"), "b": None, "c": report("R-bad", processed="x"), "d": {}})
@@ -239,6 +284,27 @@ class WatchTest(unittest.TestCase):
             self.assertTrue(drawn[4][2])
 
 
+    def test_retries_a_busy_file_after_a_second_and_restores_a_deleted_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            claims, target, rounds = Path(tmp) / "claims", Path(tmp) / "board/board.html", []
+            claims.mkdir()
+            (claims / "active.json").write_text(json.dumps({"8": claim(8)}))
+            results = iter([("busy", ["active.json " + dashboard.BUSY]), ("good", []), ("late", [])])
+
+            def sleep(_):
+                rounds.append(target.read_text(encoding="utf-8"))
+                if len(rounds) == 2:
+                    shutil.rmtree(target.parent)
+                    (claims / "active.json").write_text("{}")
+                if len(rounds) == 3:
+                    raise KeyboardInterrupt
+            fake = mock.Mock(monotonic=lambda: 100.0, sleep=sleep)
+            with mock.patch.object(dashboard, "time", fake), mock.patch.object(dashboard, "page", lambda _: next(results)):
+                with self.assertRaises(KeyboardInterrupt):
+                    dashboard.watch(claims, target)
+            self.assertEqual(rounds, ["busy", "good", "late"])
+
+
 class CommandTest(unittest.TestCase):
     """The real command from a small copy of the framework, on a repository with a linked worktree."""
     def setUp(self):
@@ -295,9 +361,12 @@ class CommandTest(unittest.TestCase):
             board = Path(watcher.stdout.readline().strip())
             (self.root / ".ai/claims/active.json").write_text(json.dumps({"6": claim(6)}))
             deadline = time.monotonic() + 15
-            while "codex/issue-6" not in board.read_text(encoding="utf-8") and time.monotonic() < deadline:
+            seen = ""
+            while "codex/issue-6" not in seen and time.monotonic() < deadline:
                 time.sleep(0.2)
-            self.assertIn("codex/issue-6", board.read_text(encoding="utf-8"))
+                with contextlib.suppress(PermissionError):      # Windows, while the watcher replaces the page
+                    seen = board.read_text(encoding="utf-8")
+            self.assertIn("codex/issue-6", seen)
             self.assertIsNone(watcher.poll())
         finally:
             watcher.kill()
