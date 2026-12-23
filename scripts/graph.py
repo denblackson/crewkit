@@ -22,34 +22,34 @@ cache=P/'.ai/cache/ast'
 graph=cache/'graph.json'
 meta=cache/'state.json'
 EXT=sorted('.cs .ts .tsx .js .mjs .jsx .css .py .sql .go .java .rs .rb .cpp .h .vue'.split())
+# What stays out of the graph, and why. Only EXT source files are ever candidates, so .env, certificates, key files and most
+# configuration never reach these rules. Code is not left out just for being about secrets, credentials, tokens or authentication.
+# SKIP: hidden folders and files (.env.ts, .secrets/), dependencies, build output, logs and generated code.
 SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|logs/|vendor/|generated/)|\.designer\.cs|\.min\.js|\.g\.cs|\.generated\.')
-# A folder named after secrets or credentials stays out of the graph. A file named after them stays out too, unless its name says it is
-# code about them: the last word is a role (CredentialEntity.cs, credentials.service.ts), the first is an action (rotate-credentials.ts),
-# or it is a C# or Java type in the singular (ServiceClientSecret.cs). Such a file must also pass ASSIGNED. A test by name is code too, and
-# is not held to ASSIGNED because made-up values are normal there.
-SENSITIVE=re.compile(r'(?i)secret(?!ar(y|ies|iat))|credential')
-ROLES='adapter api attribute builder cache client command component consumer context controller dialog dto endpoint entity error event exception extension factory filter form generator guard handler hasher helper interface job loader manager mapper middleware migration modal model module options page parser policy provider publisher query reader repository request resolver response rotator router scanner schema screen service store type util validator verifier view worker writer'.split()
-ACTIONS='add check create delete get hash issue list load remove revoke rotate scan update use validate verify'.split()
-STAGES='prod production live dev development stage staging qa uat local backup'.split()
-CODE_TEST=re.compile(r'\.(test|spec)\.[^.]+$|[a-z0-9]Tests?\.(cs|java)$|_test\.go$|^test_.*\.py$')
-ASSIGNED=re.compile(rb'(?i)(password|passwd|pwd|api_?key|secret|token|credential)\w*["\x27]?\s*(:\s*\w+\s*)?[:=]\s*["\x27`][^\s"\x27`]{12,}')
+# STORAGE: folders that hold secret values rather than code: secrets/, my-secrets/, private-keys/, and secrets or credentials
+# marked as an environment, backup or dump (secrets-prod/). A Credentials/ package is ordinary code.
+MARK=r'(prod|production|live|dev|development|stage|staging|qa|uat|local|private|backup|bak|dump|export)'
+STORAGE=re.compile(r'(?i)(^|/)(([^/]*[._-])?secrets|secret|secrets\.d|private[._-]?keys?|(secrets?|credentials?)[._-]'+MARK+r'([._-][^/]*)?)/')
+# STORE_FILE: files that conventionally are the secret values themselves: secrets.py, secrets_prod.py, prod.credentials.ts,
+# credentials-backup.sql, credentials_dump.sql.
+STORE_FILE=re.compile(r'(?i)(^|/)('+MARK+r'[._-])?(secrets([._-]'+MARK+r')*|(secrets?|credentials?)([._-]'+MARK+r')+|('+MARK+r'[._-])(secrets?|credentials?))\.[^./]+$')
+# A file or folder with such a word in its path is code, but its content must also hold no assigned value (ASSIGNED).
+# Tests are exempt from that, because made-up values are normal there. SECRET applies to every file.
+SENSITIVE=re.compile(r'(?i)secret|credential')
+CODE_TEST=re.compile(r'\.(test|spec)\.[^./]+$|[a-z0-9]Tests?\.(cs|java)$|_test\.go$|(^|/)test_[^/]*\.py$')
+# A quoted value of 12 or more characters without spaces, assigned to a name ending in password, secret, api key, token or
+# credential. Every repeat is bounded, so a hostile file cannot make the search slow.
+ASSIGNED=re.compile(rb'(?i)(password|passwd|pwd|api_?key|secrets?|token|credentials?)["\x27]?[ \t]{0,8}(\{[ \t]{0,4}get;[ \t]{0,4}((private[ \t]|protected[ \t])?(set|init);[ \t]{0,4})?\}[ \t]{0,8})?(:[ \t]{0,4}&?[\w\x27]{1,20}(\[\])?[ \t]{0,8})?(:=|=>|=|:)[ \t\r\n]{0,16}[$@fbr]{0,2}["\x27`][^\s"\x27`]{12}')
 def hidden(name):
-    """'skip' for a path that never enters the graph, 'check' for a sensitive name that is code, '' for a test or any other path."""
-    if SKIP.search(name):return 'skip'
-    folder,_,file=name.rpartition('/')
-    if SENSITIVE.search(folder):return 'skip'
-    if not SENSITIVE.search(file) or CODE_TEST.search(file):return ''
-    stem,ext=os.path.splitext(file);words=[w.lower() for w in re.findall(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+',stem)]
-    typed=ext in ('.cs','.java') and file[0].isupper()
-    code=ext=='.css' or words[0] in ACTIONS or any(words[-1] in (r,r+'s',r[:-1]+'ies') for r in ROLES)
-    code=code or typed and (words[-1]=='configuration' or words[-1] in ('secret','credential') and not set(words)&set(STAGES))
-    return 'check' if code else 'skip'
+    """'skip' for a path that never enters the graph, 'check' for code whose content must pass ASSIGNED, '' for any other path."""
+    if SKIP.search(name) or STORAGE.search(name) or STORE_FILE.search(name):return 'skip'
+    return 'check' if SENSITIVE.search(name) and not CODE_TEST.search(name) else ''
 SECRET=re.compile(rb'-----BEGIN [\w ]*PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{30}|AKIA[A-Z0-9]{16}|(?:sk-proj-|github_pat_)[\w-]{25}')
 MARKER_FILES={'package.json','pyproject.toml','setup.py','go.mod','Cargo.toml','pom.xml','build.gradle','build.gradle.kts','composer.json','Gemfile'}
 MARKER_SUFFIX={'.sln','.slnx','.csproj'}
 EDGES={'references','calls','implements','inherits','imports','imports_from','dispatches_to','indirect_call','case_of'}
 TESTY=re.compile(r'(?i)(^|/)([^/]*[._-])?(tests?|specs?)([._-][^/]*)?(/|$)|[/._-]tests?\.\w+$|(?-i:[a-z0-9]Tests?)\.\w+$')
-RULES=hashlib.sha256(json.dumps([EXT,SKIP.pattern,SENSITIVE.pattern,ROLES,ACTIONS,STAGES,CODE_TEST.pattern,ASSIGNED.pattern.decode(),SECRET.pattern.decode()]).encode()).hexdigest()
+RULES=hashlib.sha256(json.dumps([EXT,SKIP.pattern,STORAGE.pattern,STORE_FILE.pattern,SENSITIVE.pattern,CODE_TEST.pattern,ASSIGNED.pattern.decode(),SECRET.pattern.decode()]).encode()).hexdigest()
 def git(*a):return subprocess.check_output(['git',*a]).decode().strip()
 def digest(data):return hashlib.sha256(data).hexdigest()
 def names():return sorted(set(n for n in git('ls-files','-z','--cached','--others','--exclude-standard').split('\0') if n))
