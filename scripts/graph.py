@@ -29,7 +29,7 @@ SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|lo
 # STORAGE: folders that hold secret values rather than code: secrets/, my-secrets/, private-keys/, and secrets or credentials
 # marked as an environment, backup or dump (secrets-prod/). A Credentials/ package is ordinary code.
 MARK=r'(prod|production|live|dev|development|stage|staging|qa|uat|local|private|backup|bak|dump|export)'
-STORAGE=re.compile(r'(?i)(^|/)(([^/]*[._-])?secrets|secret|secrets\.d|private[._-]?keys?|(secrets?|credentials?)[._-]'+MARK+r'([._-][^/]*)?)/')
+STORAGE=re.compile(r'(?i)(^|/)(([^/]*[_-])?secrets|secret|secrets\.d|private[._-]?keys?|(secrets?|credentials?)[._-]'+MARK+r'([._-][^/]*)?|'+MARK+r'[._-](secrets?|credentials?))/')
 # STORE_FILE: files that conventionally are the secret values themselves: secrets.py, secrets_prod.py, prod.credentials.ts,
 # credentials-backup.sql, credentials_dump.sql.
 STORE_FILE=re.compile(r'(?i)(^|/)('+MARK+r'[._-])?(secrets([._-]'+MARK+r')*|(secrets?|credentials?)([._-]'+MARK+r')+|('+MARK+r'[._-])(secrets?|credentials?))\.[^./]+$')
@@ -37,9 +37,9 @@ STORE_FILE=re.compile(r'(?i)(^|/)('+MARK+r'[._-])?(secrets([._-]'+MARK+r')*|(sec
 # Tests are exempt from that, because made-up values are normal there. SECRET applies to every file.
 SENSITIVE=re.compile(r'(?i)secret|credential')
 CODE_TEST=re.compile(r'\.(test|spec)\.[^./]+$|[a-z0-9]Tests?\.(cs|java)$|_test\.go$|(^|/)test_[^/]*\.py$')
-# A quoted value of 12 or more characters without spaces, assigned to a name ending in password, secret, api key, token or
+# A quoted value of 12 or more characters without spaces, assigned to a name ending in password, secret (or secret key, secret access key), api key, token or
 # credential. Every repeat is bounded, so a hostile file cannot make the search slow.
-ASSIGNED=re.compile(rb'(?i)(password|passwd|pwd|api_?key|secrets?|token|credentials?)["\x27]?[ \t]{0,8}(\{[ \t]{0,4}get;[ \t]{0,4}((private[ \t]|protected[ \t])?(set|init);[ \t]{0,4})?\}[ \t]{0,8})?(:[ \t]{0,4}&?[\w\x27]{1,20}(\[\])?[ \t]{0,8})?(:=|=>|=|:)[ \t\r\n]{0,16}[$@fbr]{0,2}["\x27`][^\s"\x27`]{12}')
+ASSIGNED=re.compile(rb'(?i)(password|passwd|pwd|api_?key|secrets?(_?(access_?)?key(_?base)?)?|token|credentials?)["\x27]?\??[ \t]{0,8}(\{[ \t]{0,4}get;[ \t]{0,4}((private[ \t]|protected[ \t])?(set|init);[ \t]{0,4})?\}[ \t]{0,8})?(:[ \t]{0,4}&?[\w\x27]{1,20}(\[\])?[ \t]{0,8})?(:=|=>|=|:)[ \t\r\n]{0,16}[$@fbr]{0,2}["\x27`][^\s"\x27`]{12}')
 def hidden(name):
     """'skip' for a path that never enters the graph, 'check' for code whose content must pass ASSIGNED, '' for any other path."""
     if SKIP.search(name) or STORAGE.search(name) or STORE_FILE.search(name):return 'skip'
