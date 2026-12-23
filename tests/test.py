@@ -770,7 +770,7 @@ class DeliveryRules(unittest.TestCase):
     def test_delivery_policy_wording(self):
         d=(F/'core/policies/delivery.md').read_text(encoding='utf8')
         self.assertIn('Create no branch, commit, push or PR unless the user asked',(F/'core/templates/AGENTS.md').read_text(encoding='utf8'))
-        for need in ('A local commit and a new branch need the user\'s request or the project\'s own Git policy','otherwise leave the work uncommitted','run the reviewer again on the changed code before delivery','Never substitute self-review for required independence'):self.assertIn(need,d)
+        for need in ('A local commit and a new branch need the user\'s request or the project\'s own Git policy','otherwise leave the work uncommitted','run the reviewer again on the changed code before delivery','Never substitute self-review for required independence','Every new or changed observable behavior must have appropriate automated test coverage','Running existing tests alone is not sufficient evidence','obtain explicit acceptance of the testing gap before delivery'):self.assertIn(need,d)
 class Readiness(unittest.TestCase):
     """#11: one deterministic readiness result from the doctor rows."""
     def row(self,status,kind=None):return dict(status=status,kind=kind)
