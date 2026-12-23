@@ -23,6 +23,7 @@ python "$f/scripts/crewkit.py" doctor . --deep
 python "$f/scripts/crewkit.py" doctor . --json
 python "$f/scripts/crewkit.py" sync . --dry-run
 python "$f/scripts/crewkit.py" sync .
+python "$f/scripts/crewkit.py" dashboard . --watch --open
 python .ai/scripts/graph.py status [--json]
 python .ai/scripts/graph.py ensure
 python .ai/scripts/graph.py impact SYMBOL
@@ -33,6 +34,17 @@ python .ai/scripts/coord.py list
 ~~~
 
 The project entry point `.ai/scripts/graph.py` finds the framework through `CREWKIT_HOME` or `git config crewkit.home`, so agents never need the framework path. `ensure` reuses a fresh graph and rebuilds only when the inputs changed; freshness follows file content, the extraction rules and the Graphify version, not the commit or branch. `status --json` reports the verdict, the reason, the changed files and the coverage (files by extension, components, exclusions). `impact SYMBOL` lists inbound references grouped by component and cross-checks them against `git grep -w`, printing the files the graph has no edge for (DI registration, string routing keys, configuration). Query commands refuse a stale or missing graph unless `--allow-stale` is given. Components are found from solution and package manifests, not from project names. If a symbol is ambiguous, pass its node ID. Check the repository and its scripts before running profile commands. Each check writes a short record to .ai/artifacts. The fingerprint covers Git-visible files for local comparison. Recheck after changes to dependencies or the environment.
+
+## Local dashboard
+
+`crewkit.py dashboard ROOT` draws the claims and reports of a project as one read-only page: claims by status, reports waiting for a session, decisions waiting for you, and when the registry last changed. A script draws it; no model, server or network is involved. The page holds registry fields only, never the text of a report.
+
+The page is `projects/<project>/dashboard.html` in this CrewKit checkout, and `projects/index.html` links all of them. `<project>` is the name and hash that `coord.py` uses for the project's workspaces, so every worktree of a project shares one page. `projects/` is ignored by Git, and nothing is written into the project.
+
+- `--open` opens the page in the default browser.
+- `--watch` keeps running and redraws the page when the registry changes. An open page reloads every 15 seconds. Without a running watcher the page says that it is old, one minute after it was drawn. Use one watcher per project and stop it with Ctrl+C.
+
+The command exits with 1 when the registry is missing or damaged, and the page says what is wrong.
 
 ## Set up another project
 
@@ -80,6 +92,7 @@ Run these from the framework root.
 python tests/test.py
 python tests/doctor_test.py
 python core/templates/test_coord.py
+python tests/dashboard_test.py
 python tests/worktree.py
 python tests/parity.py <checkout>   # needs PyYAML, see Dependencies
 ~~~
@@ -88,7 +101,7 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 
 ## Dependencies
 
-- Core (crewkit.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
+- Core (crewkit.py, dashboard.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
 - Tests: `requirements.test.lock` (PyYAML). Install with `python -m venv .venv` and `.venv/Scripts/python -m pip install --only-binary :all: --require-hashes -r requirements.test.lock`.
 - Windows: CrewKit scripts never run a bare tool name (`git`, or the first word of a profile command) from the current directory. Give a project-local tool in `commands` an explicit path such as `./gradlew.bat`. Absolute `CREWKIT_GRAPHIFY` and `crewkit.graphify` values keep working.
 - Code graph selection: only source files are candidates, so `.env`, certificates and key files never enter it. It also leaves out hidden paths, dependencies, build output and generated code; secret storage folders (`secrets/`, `my-secrets/`, `secrets-prod/`, `private-keys/`); files that are the values themselves (`secrets.py`, `prod.credentials.ts`); and any file with a recognizable token or private key. Code about credentials, including a `Credentials/` package, is kept unless it assigns what looks like a secret value. These are heuristics, not a guarantee.
