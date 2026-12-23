@@ -37,7 +37,7 @@ def unhashed(lock):
     """Requirements of a lock that are not an exact pin with sha256 hashes; an unreadable or empty lock counts as one finding."""
     try:text=(F/lock).read_text(encoding='utf8')
     except (OSError,ValueError):return [lock+' unreadable']
-    lines=[x.strip() for x in re.sub(r'\\\r?\n',' ',text).splitlines()]
+    lines=[x.strip() for x in re.sub(r'\\\n',' ',re.sub(r'(?m)^([ \t]*#.*?)\\+$',r'\1',text)).splitlines()]
     lines=[x for x in lines if x and not x.startswith('#')]
     return [x.split()[0] for x in lines if not HASHED.fullmatch(x)] if lines else [lock+' empty']
 def clean_env():

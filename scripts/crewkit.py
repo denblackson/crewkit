@@ -75,6 +75,7 @@ def render(c,profile):
     for n in ['WORKFLOW.md','packet.json']:add('.ai/'+n,read(T/n))
     for n in ['coord.py','test_coord.py','graph.py','tools.py']:add('.ai/scripts/'+n,read(T/n))
     add('.ai/scripts/bootstrap.py',f"""import os,subprocess,sys
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath','1')
 home=os.environ.get('CREWKIT_HOME') or subprocess.run(['git','config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
 if not home:sys.exit('Set CREWKIT_HOME or run: git config crewkit.home <framework checkout>')
 for action in ['bootstrap','doctor']:
@@ -127,7 +128,7 @@ def which_outside_cwd(name):
         try:
             if Path(d).resolve()==here:continue
         except OSError:continue
-        for e in exts:
+        for e in ([''] if Path(name).suffix.lower() in exts else [])+exts:
             c=Path(d)/(name+e)
             if c.is_file() and os.access(c,os.X_OK):return str(c)
     return None

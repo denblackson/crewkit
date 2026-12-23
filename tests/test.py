@@ -499,7 +499,7 @@ class ToolInventory(unittest.TestCase):
         for lock in ('requirements.graphify.lock','requirements.test.lock'):self.assertEqual(tools.unhashed(lock),[],lock)
         self.assertRegex(tools.pinned('PyYAML','requirements.test.lock'),r'^[0-9.]+$','the continuation backslash is not part of the version')
         good='--hash=sha256:'+'a'*64
-        cases={f'a==1 \\\n    {good} \\\n    {good}\n':[],f'# note\n\na==1 {good}\nb==2\n':['b==2'],f'a>=1 {good}\n':['a>=1'],'a==1 --hash=sha1:'+'a'*40+'\n':['a==1'],
+        cases={f'a==1 \\\n    {good} \\\n    {good}\n':[],f'# note\n\na==1 {good}\nb==2\n':['b==2'],f'a>=1 {good}\n':['a>=1'],'# note \\\nb==2\n':['b==2'],f'# note \\\n--index-url https://example.invalid\na==1 {good}\n':['--index-url'],'a==1 --hash=sha1:'+'a'*40+'\n':['a==1'],
                f'a==1 {good[:-1]}\n':['a==1'],f'a @ https://example.invalid/a.whl {good}\n':['a'],f'--index-url https://example.invalid\na==1 {good}\n':['--index-url'],'':['x.lock empty']}
         from unittest import mock
         with tempfile.TemporaryDirectory() as t,mock.patch.object(tools,'F',Path(t)):
@@ -524,7 +524,7 @@ class ToolInventory(unittest.TestCase):
             with zipfile.ZipFile(w,'w') as z:
                 z.writestr('ckdemo.py','x=1\n');z.writestr('ckdemo-1.0.dist-info/METADATA','Metadata-Version: 2.1\nName: ckdemo\nVersion: 1.0\n')
                 z.writestr('ckdemo-1.0.dist-info/WHEEL','Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n');z.writestr('ckdemo-1.0.dist-info/RECORD','')
-            env={'PIP_NO_INDEX':'1','PIP_FIND_LINKS':str(d),'PIP_CONFIG_FILE':os.devnull}
+            env={'PIP_NO_INDEX':'1','PIP_FIND_LINKS':d.as_uri(),'PIP_CONFIG_FILE':os.devnull}
             with mock.patch.object(tools,'F',d),mock.patch.dict(os.environ,env):
                 def attempt(line):
                     (d/'requirements.test.lock').write_text(line+'\n')
@@ -542,16 +542,22 @@ class ToolInventory(unittest.TestCase):
             (p/'.ai').mkdir()
             mark='import os,sys;sys.exit(7 if "NoDefaultCurrentDirectoryInExePath" in os.environ else 0)'
             (p/'local tool.bat').write_text('@exit /b 5\r\n')
-            cmds={'bare':['git','--version'],'env':[sys.executable,'-c',mark],'local':['./local tool.bat']}
+            cmds={'bare':['git','--version'],'env':[sys.executable,'-c',mark],'local':['./local tool.bat'],'npm':['npm','--version']}
             (p/'.ai/project.json').write_text(json.dumps(dict(name='h',profiles=['base'],providers=['claude'],execution='multi',base=None,commands=cmds,skills=[],source_roots=[],sensitive=[],publish='explicit permission')))
             for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,p],check=True,capture_output=True)
             subprocess.run(['git','-c','user.name=t','-c','user.email=t@example.invalid','commit','-q','--allow-empty','-m','init'],cwd=p,check=True)
+            (p/'npm.cmd').write_text('@echo PLANTED\r\n@exit /b 9\r\n')
+            shutil.copy(Path(os.environ['SystemRoot'])/'System32/hostname.exe',p/'gh.exe')
             shutil.copy(Path(os.environ['SystemRoot'])/'System32/hostname.exe',p/'git.exe')      # stands in for a hostile git: fails on every git argument
             env={k:v for k,v in os.environ.items() if k.upper()!='NODEFAULTCURRENTDIRECTORYINEXEPATH'};env['CREWKIT_HOME']=str(F)
             go=lambda *a:subprocess.run([sys.executable,*a],cwd=p,env=env,capture_output=True,text=True)
             r=go('.ai/scripts/coord.py','list');self.assertEqual(r.returncode,0,r.stderr)
             r=go('.ai/scripts/tools.py','--json');self.assertEqual(r.returncode,0,r.stderr);self.assertIn('levels',r.stdout)
             r=go('.ai/scripts/graph.py','status','--json');self.assertNotIn('not in a git checkout',r.stderr);self.assertIn('status',r.stdout)
+            del env['CREWKIT_HOME'];r=go('.ai/scripts/bootstrap.py','.');self.assertEqual(r.returncode,0,'the home lookup used the real git: '+r.stdout+r.stderr);env['CREWKIT_HOME']=str(F)
+            r=go('-c','import subprocess,sys;sys.path.insert(0,".ai/scripts");import coord\ntry:print(subprocess.run(coord.GH+["--version"],capture_output=True,text=True).stdout)\nexcept FileNotFoundError:print("gh version: none")')
+            self.assertIn('gh version',r.stdout,r.stderr)
+            r=go(F/'scripts/check.py','npm');self.assertNotIn('PLANTED',r.stdout);self.assertNotEqual(r.returncode,9)
             r=go(A,'doctor','.');self.assertEqual(r.returncode,0,r.stdout+r.stderr)
             r=go(F/'scripts/check.py','bare');self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn('git version',r.stdout)
             r=go(F/'scripts/check.py','env');self.assertEqual(r.returncode,0,'a project command keeps its original environment: '+r.stdout+r.stderr)
@@ -960,8 +966,8 @@ class GraphRouting(unittest.TestCase):
         self.assertEqual(json.loads(self.gr(repo,'status','--json').stdout)['status'],'stale')
         self.assertNotIn('Traceback',self.gr(repo,'impact','A').stderr)
     def test_source_selection_keeps_code_about_credentials_and_drops_credential_stores(self):
-        keep=['svc/Security/ServiceCredentialOptions.cs','svc/Services/ServiceCredentialService.cs','svc/Domain/ServiceClientSecret.cs','svc/Tests/ServiceCredentialTests.cs','svc/Tests/ObjectStoreCredentialTests.cs','src/auth/CredentialsScreen.tsx','credential_validator.py','secrets_service.py','src/secretary.ts','src/binding.ts','src/builder.ts']
-        drop=['secrets.py','credentials.js','Credential.cs','config/app_secrets.py','prod.credentials.ts','client-secret.ts','AppSecrets.cs','awsCredentials.ts','secrets_prod.py','secrets-local.ts','secretKeys.ts','credentials_config.py','secrets/loader.py','credentials/db.ts','my-secrets/a.py','.env.ts','.hidden/a.py',
+        keep=['svc/Security/ServiceCredentialOptions.cs','svc/Services/ServiceCredentialService.cs','svc/Domain/ServiceClientSecret.cs','svc/Tests/ServiceCredentialTests.cs','svc/Tests/ObjectStoreCredentialTests.cs','src/auth/CredentialsScreen.tsx','credential_validator.py','secrets_service.py','src/credentials.service.ts','src/credentials.controller.ts','src/secrets.test.ts','svc/SecretHandlers.cs','src/credential-form.tsx','src/secretary.ts','src/binding.ts','src/builder.ts']
+        drop=['secrets.py','credentials.js','Credential.cs','config/app_secrets.py','prod.credentials.ts','client-secret.ts','AppSecrets.cs','awsCredentials.ts','secrets_prod.py','secrets-local.ts','secretKeys.ts','credentials_config.py','secrets/loader.py','credentials/db.ts','my-secrets/a.py','secrets-prod/db.py','secrets_prod/db.py','credentials-backup/aws.py','secrets.d/a.py','Secrets/ServiceCredentialService.cs','appsecrets.py','secrets_test.py','secrets_uat.py','secrets1.py','secret_token.rb','AppSecretsProd.cs','secrets-prod-eu.ts','clientSecret.ts','secret_viewer_token.py','rotate-credentials.ts','.env.ts','.hidden/a.py',
               'node_modules/a.js','bin/a.cs','x/obj/a.cs','dist/a.js','build/a.js','coverage/a.js','logs/a.py','vendor/a.go','generated/a.ts','a.min.js','a.g.cs','a.Designer.cs','a.generated.cs']
         r=subprocess.run([sys.executable,'-c','import sys,json;sys.path.insert(0,sys.argv[1]);import graph;print(json.dumps([n for n in json.load(sys.stdin) if graph.SKIP.search(n)]))',str(F/'scripts')],cwd=self.t,input=json.dumps(keep+drop),capture_output=True,text=True)
         self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(json.loads(r.stdout),drop)
@@ -972,7 +978,7 @@ class GraphRouting(unittest.TestCase):
         state=(repo/'.ai/cache/ast/state.json').read_text()
         for leaked in ('credentials.py','keys.py','PRIVATE KEY'):self.assertNotIn(leaked,state)
         cov=json.loads(self.gr(repo,'status','--json').stdout)['coverage']
-        self.assertEqual((cov['excluded_by_name'],cov['excluded_by_secret_content'],cov['files']),(1,1,2));self.assertIn('ServiceCredentialService.cs',state)
+        self.assertEqual((cov['excluded_by_name'],cov['excluded_by_secret_content'],cov['files']),(1,1,2));self.assertIn('ServiceCredentialService',(repo/'.ai/cache/ast/graph.json').read_text(encoding='utf-8'))
         ignored=subprocess.run(['git','status','--short'],cwd=repo,text=True,capture_output=True).stdout
         self.assertNotIn('state.json',ignored)
 

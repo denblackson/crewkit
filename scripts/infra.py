@@ -272,7 +272,7 @@ def check_graph(r,p):
         except OSError:pass
     r.add('GR03','graph',FAIL if unsafe else PASS,'unsafe cache link: '+short(unsafe) if unsafe else 'graph cache files are plain files','no symlink or hardlink in the graph cache',f'{len(unsafe)} linked','Delete the linked cache file after review and rebuild; links can redirect writes outside the checkout.')
     g=crewkit.find_graphify()
-    install='Optional: python -m venv "%s" && "%s" -m pip install --only-binary :all: --require-hashes -r "%s" (about 180 MB), or put graphify on PATH, or set CREWKIT_GRAPHIFY or git config crewkit.graphify. Without it agents search the source and must say so.'%(F/'.venv',F/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python'),F/'requirements.graphify.lock')
+    install='Optional: python -I -m venv "%s" && "%s" -I -m pip install --only-binary :all: --require-hashes -r "%s" (about 180 MB), or put graphify on PATH, or set CREWKIT_GRAPHIFY or git config crewkit.graphify. Without it agents search the source and must say so.'%(F/'.venv',F/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python'),F/'requirements.graphify.lock')
     r.add('GR01','graph',PASS if g else SKIP,'graphify found: '+str(g) if g else 'graphify not installed (optional)','graphify on PATH, crewkit.graphify, CREWKIT_GRAPHIFY or the framework venv','missing',install,required=False)
     if not g:r.add('GR02','graph',SKIP,'graphify unavailable','fresh graph','not checked','Agents fall back to source search and report the limitation.',required=False);return
     s=subprocess.run([sys.executable,str(F/'scripts/graph.py'),'status','--json'],cwd=p,capture_output=True,text=True)
@@ -289,7 +289,7 @@ def check_tools(r,profile):
     r.add('TL01','tools',PASS if sys.version_info>=(3,11) else FAIL,'python '+sys.version.split()[0],'python 3.11 or newer','%d.%d'%sys.version_info[:2],'Install Python 3.11+.')
     r.add('TL02','tools',PASS if crewkit.which_outside_cwd('git') else FAIL,'git on PATH' if crewkit.which_outside_cwd('git') else 'git missing','git available','missing','Install git.')
     exes=sorted({c[0] for c in profile.get('commands',{}).values() if c})
-    missing=[e for e in exes if not shutil.which(e)]
+    missing=[e for e in exes if not (shutil.which(e) if os.path.dirname(e) else crewkit.which_outside_cwd(e))]
     r.add('TL03','tools',WARN if missing else PASS,'project commands need: '+short(missing) if missing else 'project command tools found: '+short(exes),'tools used by project commands exist',f'{len(missing)} missing','Install them before running verification.',required=False)
 
 def check_plugins(r,p,gov,home):

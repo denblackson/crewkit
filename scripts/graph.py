@@ -22,7 +22,11 @@ cache=P/'.ai/cache/ast'
 graph=cache/'graph.json'
 meta=cache/'state.json'
 EXT=sorted('.cs .ts .tsx .js .mjs .jsx .css .py .sql .go .java .rs .rb .cpp .h .vue'.split())
-SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|logs/|vendor/|generated/)|(secret|credential)s?/|(^|/|[._-])(secret|credential)s?([._-]?(prod|production|dev|development|stage|staging|qa|local|backup|config|keys?|values?))?(\.[^/]*)?$|(?-i:[a-z0-9](Secrets|Credentials))(\.[^/]*)?$|\.designer\.cs|\.min\.js|\.g\.cs|\.generated\.')
+# Names with "secret" or "credential" stay out of the graph, folders included, unless the file name says it is code about them:
+# a role after the word (ServiceCredentialService.cs, credentials.service.ts) or a PascalCase C# or Java type (ServiceClientSecret.cs).
+ROLE=r"(service|options|validator|controller|handler|provider|manager|repository|factory|model|dto|screen|form|page|view|component|endpoint|middleware|exception|error|request|response|generator|rotator|hasher|verifier)s?"
+CODE=r"[^/]*(secret|credential)s?[._-]?"+ROLE+r"(?-i:(?![a-z0-9]))[^/]*$|[^/]*(secret|credential)s?(\.(test|spec)\.|(?-i:Tests?\.))[^/]*$|(?-i:[A-Z][A-Za-z0-9]*[a-z0-9](Secret|Credential)\.(cs|java)$)|secretar(y|ies|iat)[^/]*$"
+SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|logs/|vendor/|generated/)|(secret|credential)[^/]*/|(^|/)(?!'+CODE+r')[^/]*(secret|credential)[^/]*$|\.designer\.cs|\.min\.js|\.g\.cs|\.generated\.')
 SECRET=re.compile(rb'-----BEGIN [\w ]*PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{30}|AKIA[A-Z0-9]{16}|(?:sk-proj-|github_pat_)[\w-]{25}')
 MARKER_FILES={'package.json','pyproject.toml','setup.py','go.mod','Cargo.toml','pom.xml','build.gradle','build.gradle.kts','composer.json','Gemfile'}
 MARKER_SUFFIX={'.sln','.slnx','.csproj'}
