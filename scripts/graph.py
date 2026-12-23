@@ -22,17 +22,34 @@ cache=P/'.ai/cache/ast'
 graph=cache/'graph.json'
 meta=cache/'state.json'
 EXT=sorted('.cs .ts .tsx .js .mjs .jsx .css .py .sql .go .java .rs .rb .cpp .h .vue'.split())
-# Names with "secret" or "credential" stay out of the graph, folders included, unless the file name says it is code about them:
-# a role after the word (ServiceCredentialService.cs, credentials.service.ts) or a PascalCase C# or Java type (ServiceClientSecret.cs).
-ROLE=r"(service|options|validator|controller|handler|provider|manager|repository|factory|model|dto|screen|form|page|view|component|endpoint|middleware|exception|error|request|response|generator|rotator|hasher|verifier)s?"
-CODE=r"[^/]*(secret|credential)s?[._-]?"+ROLE+r"(?-i:(?![a-z0-9]))[^/]*$|[^/]*(secret|credential)s?(\.(test|spec)\.|(?-i:Tests?\.))[^/]*$|(?-i:[A-Z][A-Za-z0-9]*[a-z0-9](Secret|Credential)\.(cs|java)$)|secretar(y|ies|iat)[^/]*$"
-SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|logs/|vendor/|generated/)|(secret|credential)[^/]*/|(^|/)(?!'+CODE+r')[^/]*(secret|credential)[^/]*$|\.designer\.cs|\.min\.js|\.g\.cs|\.generated\.')
+SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|logs/|vendor/|generated/)|\.designer\.cs|\.min\.js|\.g\.cs|\.generated\.')
+# A folder named after secrets or credentials stays out of the graph. A file named after them stays out too, unless its name says it is
+# code about them: the last word is a role (CredentialEntity.cs, credentials.service.ts), the first is an action (rotate-credentials.ts),
+# or it is a C# or Java type in the singular (ServiceClientSecret.cs). Such a file must also pass ASSIGNED. A test by name is code too, and
+# is not held to ASSIGNED because made-up values are normal there.
+SENSITIVE=re.compile(r'(?i)secret(?!ar(y|ies|iat))|credential')
+ROLES='adapter api attribute builder cache client command component consumer context controller dialog dto endpoint entity error event exception extension factory filter form generator guard handler hasher helper interface job loader manager mapper middleware migration modal model module options page parser policy provider publisher query reader repository request resolver response rotator router scanner schema screen service store type util validator verifier view worker writer'.split()
+ACTIONS='add check create delete get hash issue list load remove revoke rotate scan update use validate verify'.split()
+STAGES='prod production live dev development stage staging qa uat local backup'.split()
+CODE_TEST=re.compile(r'\.(test|spec)\.[^.]+$|[a-z0-9]Tests?\.(cs|java)$|_test\.go$|^test_.*\.py$')
+ASSIGNED=re.compile(rb'(?i)(password|passwd|pwd|api_?key|secret|token|credential)\w*["\x27]?\s*(:\s*\w+\s*)?[:=]\s*["\x27`][^\s"\x27`]{12,}')
+def hidden(name):
+    """'skip' for a path that never enters the graph, 'check' for a sensitive name that is code, '' for a test or any other path."""
+    if SKIP.search(name):return 'skip'
+    folder,_,file=name.rpartition('/')
+    if SENSITIVE.search(folder):return 'skip'
+    if not SENSITIVE.search(file) or CODE_TEST.search(file):return ''
+    stem,ext=os.path.splitext(file);words=[w.lower() for w in re.findall(r'[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+',stem)]
+    typed=ext in ('.cs','.java') and file[0].isupper()
+    code=ext=='.css' or words[0] in ACTIONS or any(words[-1] in (r,r+'s',r[:-1]+'ies') for r in ROLES)
+    code=code or typed and (words[-1]=='configuration' or words[-1] in ('secret','credential') and not set(words)&set(STAGES))
+    return 'check' if code else 'skip'
 SECRET=re.compile(rb'-----BEGIN [\w ]*PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{30}|AKIA[A-Z0-9]{16}|(?:sk-proj-|github_pat_)[\w-]{25}')
 MARKER_FILES={'package.json','pyproject.toml','setup.py','go.mod','Cargo.toml','pom.xml','build.gradle','build.gradle.kts','composer.json','Gemfile'}
 MARKER_SUFFIX={'.sln','.slnx','.csproj'}
 EDGES={'references','calls','implements','inherits','imports','imports_from','dispatches_to','indirect_call','case_of'}
 TESTY=re.compile(r'(?i)(^|/)([^/]*[._-])?(tests?|specs?)([._-][^/]*)?(/|$)|[/._-]tests?\.\w+$|(?-i:[a-z0-9]Tests?)\.\w+$')
-RULES=hashlib.sha256(json.dumps([EXT,SKIP.pattern,SECRET.pattern.decode()]).encode()).hexdigest()
+RULES=hashlib.sha256(json.dumps([EXT,SKIP.pattern,SENSITIVE.pattern,ROLES,ACTIONS,STAGES,CODE_TEST.pattern,ASSIGNED.pattern.decode(),SECRET.pattern.decode()]).encode()).hexdigest()
 def git(*a):return subprocess.check_output(['git',*a]).decode().strip()
 def digest(data):return hashlib.sha256(data).hexdigest()
 def names():return sorted(set(n for n in git('ls-files','-z','--cached','--others','--exclude-standard').split('\0') if n))
@@ -52,9 +69,10 @@ def snapshot(stage=None):
     for name in all_names:
         path=P/name
         if not path.is_file() or path.resolve()!=path or path.suffix.lower() not in EXT:continue
-        if SKIP.search(name):excluded['excluded_by_name']+=1;continue
+        named=hidden(name)
+        if named=='skip':excluded['excluded_by_name']+=1;continue
         data=path.read_bytes()
-        if SECRET.search(data):excluded['excluded_by_secret_content']+=1;continue
+        if SECRET.search(data) or named and ASSIGNED.search(data):excluded['excluded_by_secret_content']+=1;continue
         hashes[name]=digest(data)
         by_ext[path.suffix.lower()]=by_ext.get(path.suffix.lower(),0)+1
         parts[comp(name)]=parts.get(comp(name),0)+1
@@ -159,7 +177,7 @@ def impact(args):
     print('outbound: %d edges'%len(outbound))
     symbol_text=node.get('label','').rstrip('()').split('.')[-1] or symbol
     seen=[x for x in subprocess.run(['git','grep','-z','-l','-w','-F','--untracked','-e',symbol_text],cwd=P,capture_output=True).stdout.decode('utf-8','replace').split('\0') if x]
-    mentioned=[f for f in seen if Path(f).suffix.lower() in EXT and not SKIP.search(f)]
+    mentioned=[f for f in seen if Path(f).suffix.lower() in EXT and hidden(f)!='skip']
     missing=[f for f in mentioned if f not in touched]
     print('cross-check: git grep -w %s finds %d source files, %d have no graph edge to this node%s'%(symbol_text,len(mentioned),len(missing),':' if missing else ''))
     for f in missing[:12]:print('  %s  [%s]'%(f,comp(f)))
