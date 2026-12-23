@@ -13,6 +13,8 @@ import sys
 import tempfile
 import time
 
+os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")  # Windows: never resolve a bare tool name (git) from the current directory
+
 
 def git(*args):
     return subprocess.check_output(["git", *args], text=True, encoding="utf-8", timeout=60).strip()

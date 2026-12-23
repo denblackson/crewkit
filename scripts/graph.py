@@ -22,13 +22,34 @@ cache=P/'.ai/cache/ast'
 graph=cache/'graph.json'
 meta=cache/'state.json'
 EXT=sorted('.cs .ts .tsx .js .mjs .jsx .css .py .sql .go .java .rs .rb .cpp .h .vue'.split())
-SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|logs/|vendor/|generated/)|secret|credential|\.designer\.cs|\.min\.js|\.g\.cs|\.generated\.')
+# What stays out of the graph, and why. Only EXT source files are ever candidates, so .env, certificates, key files and most
+# configuration never reach these rules. Code is not left out just for being about secrets, credentials, tokens or authentication.
+# SKIP: hidden folders and files (.env.ts, .secrets/), dependencies, build output, logs and generated code.
+SKIP=re.compile(r'(?i)(^|/)(\.|node_modules/|bin/|obj/|dist/|build/|coverage/|logs/|vendor/|generated/)|\.designer\.cs|\.min\.js|\.g\.cs|\.generated\.')
+# STORAGE: folders that hold secret values rather than code: secrets/, my-secrets/, private-keys/, and secrets or credentials
+# marked as an environment, backup or dump (secrets-prod/). A Credentials/ package is ordinary code.
+MARK=r'(prod|production|live|dev|development|stage|staging|qa|uat|local|private|backup|bak|dump|export)'
+STORAGE=re.compile(r'(?i)(^|/)(([^/]*[_-])?secrets|secret|secrets\.d|private[._-]?keys?|(secrets?|credentials?)[._-]'+MARK+r'([._-][^/]*)?|'+MARK+r'[._-](secrets?|credentials?))/')
+# STORE_FILE: files that conventionally are the secret values themselves: secrets.py, secrets_prod.py, prod.credentials.ts,
+# credentials-backup.sql, credentials_dump.sql.
+STORE_FILE=re.compile(r'(?i)(^|/)('+MARK+r'[._-])?(secrets([._-]'+MARK+r')*|(secrets?|credentials?)([._-]'+MARK+r')+|('+MARK+r'[._-])(secrets?|credentials?))\.[^./]+$')
+# A file or folder with such a word in its path is code, but its content must also hold no assigned value (ASSIGNED).
+# Tests are exempt from that, because made-up values are normal there. SECRET applies to every file.
+SENSITIVE=re.compile(r'(?i)secret|credential')
+CODE_TEST=re.compile(r'\.(test|spec)\.[^./]+$|[a-z0-9]Tests?\.(cs|java)$|_test\.go$|(^|/)test_[^/]*\.py$')
+# A quoted value of 12 or more characters without spaces, assigned to a name ending in password, secret (or secret key, secret access key), api key, token or
+# credential. Every repeat is bounded, so a hostile file cannot make the search slow.
+ASSIGNED=re.compile(rb'(?i)(password|passwd|pwd|api_?key|secrets?(_?(access_?)?key(_?base)?)?|token|credentials?)["\x27]?\??[ \t]{0,8}(\{[ \t]{0,4}get;[ \t]{0,4}((private[ \t]|protected[ \t])?(set|init);[ \t]{0,4})?\}[ \t]{0,8})?(:[ \t]{0,4}&?[\w\x27]{1,20}(\[\])?[ \t]{0,8})?(:=|=>|=|:)[ \t\r\n]{0,16}[$@fbr]{0,2}["\x27`][^\s"\x27`]{12}')
+def hidden(name):
+    """'skip' for a path that never enters the graph, 'check' for code whose content must pass ASSIGNED, '' for any other path."""
+    if SKIP.search(name) or STORAGE.search(name) or STORE_FILE.search(name):return 'skip'
+    return 'check' if SENSITIVE.search(name) and not CODE_TEST.search(name) else ''
 SECRET=re.compile(rb'-----BEGIN [\w ]*PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{30}|AKIA[A-Z0-9]{16}|(?:sk-proj-|github_pat_)[\w-]{25}')
 MARKER_FILES={'package.json','pyproject.toml','setup.py','go.mod','Cargo.toml','pom.xml','build.gradle','build.gradle.kts','composer.json','Gemfile'}
 MARKER_SUFFIX={'.sln','.slnx','.csproj'}
 EDGES={'references','calls','implements','inherits','imports','imports_from','dispatches_to','indirect_call','case_of'}
 TESTY=re.compile(r'(?i)(^|/)([^/]*[._-])?(tests?|specs?)([._-][^/]*)?(/|$)|[/._-]tests?\.\w+$|(?-i:[a-z0-9]Tests?)\.\w+$')
-RULES=hashlib.sha256(json.dumps([EXT,SKIP.pattern,SECRET.pattern.decode()]).encode()).hexdigest()
+RULES=hashlib.sha256(json.dumps([EXT,SKIP.pattern,STORAGE.pattern,STORE_FILE.pattern,SENSITIVE.pattern,CODE_TEST.pattern,ASSIGNED.pattern.decode(),SECRET.pattern.decode()]).encode()).hexdigest()
 def git(*a):return subprocess.check_output(['git',*a]).decode().strip()
 def digest(data):return hashlib.sha256(data).hexdigest()
 def names():return sorted(set(n for n in git('ls-files','-z','--cached','--others','--exclude-standard').split('\0') if n))
@@ -48,9 +69,10 @@ def snapshot(stage=None):
     for name in all_names:
         path=P/name
         if not path.is_file() or path.resolve()!=path or path.suffix.lower() not in EXT:continue
-        if SKIP.search(name):excluded['excluded_by_name']+=1;continue
+        named=hidden(name)
+        if named=='skip':excluded['excluded_by_name']+=1;continue
         data=path.read_bytes()
-        if SECRET.search(data):excluded['excluded_by_secret_content']+=1;continue
+        if SECRET.search(data) or named and ASSIGNED.search(data):excluded['excluded_by_secret_content']+=1;continue
         hashes[name]=digest(data)
         by_ext[path.suffix.lower()]=by_ext.get(path.suffix.lower(),0)+1
         parts[comp(name)]=parts.get(comp(name),0)+1
@@ -155,7 +177,7 @@ def impact(args):
     print('outbound: %d edges'%len(outbound))
     symbol_text=node.get('label','').rstrip('()').split('.')[-1] or symbol
     seen=[x for x in subprocess.run(['git','grep','-z','-l','-w','-F','--untracked','-e',symbol_text],cwd=P,capture_output=True).stdout.decode('utf-8','replace').split('\0') if x]
-    mentioned=[f for f in seen if Path(f).suffix.lower() in EXT and not SKIP.search(f)]
+    mentioned=[f for f in seen if Path(f).suffix.lower() in EXT and hidden(f)!='skip']
     missing=[f for f in mentioned if f not in touched]
     print('cross-check: git grep -w %s finds %d source files, %d have no graph edge to this node%s'%(symbol_text,len(mentioned),len(missing),':' if missing else ''))
     for f in missing[:12]:print('  %s  [%s]'%(f,comp(f)))
