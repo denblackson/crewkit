@@ -61,6 +61,12 @@ def check_framework(r,lock,stale=None):
         r.add('FW03','framework',WARN if dirty else PASS,'framework has uncommitted edits' if dirty else 'framework tree is clean','clean framework','dirty' if dirty else 'clean','Commit framework edits so the lock identifies one reproducible revision.' if dirty else '')
         if fw.get('dirty'):r.add('FW04','framework',WARN,'installed files were generated from a dirty framework','generated from a clean revision','dirty','Commit the framework, then run sync.')
 
+def check_locks(r):
+    import tools
+    bad=[]
+    for lock in sorted({t['install']['lock'] for t in tools.REG['tools'].values() if 'lock' in t.get('install',{})}):bad+=[f'{lock}: {x}' for x in tools.unhashed(lock)]
+    r.add('FW07','framework',WARN if bad else PASS,'dependency locks without sha256 hashes: '+short(bad) if bad else 'every locked dependency is pinned with sha256 hashes','exact pins with sha256 hashes',f'{len(bad)} without','Restore the reviewed lock; pip refuses it with --require-hashes until every entry has a hash.' if bad else '',required=False)
+
 def check_installed_revision(r,lock,name,profile,c):
     """Files recorded in the lock must equal what the INSTALLED framework revision renders."""
     fw=lock.get('framework',{});rev=fw.get('revision')
@@ -266,7 +272,7 @@ def check_graph(r,p):
         except OSError:pass
     r.add('GR03','graph',FAIL if unsafe else PASS,'unsafe cache link: '+short(unsafe) if unsafe else 'graph cache files are plain files','no symlink or hardlink in the graph cache',f'{len(unsafe)} linked','Delete the linked cache file after review and rebuild; links can redirect writes outside the checkout.')
     g=crewkit.find_graphify()
-    install='Optional: python -m venv "%s" && "%s" -m pip install -r "%s" (about 180 MB), or put graphify on PATH, or set CREWKIT_GRAPHIFY or git config crewkit.graphify. Without it agents search the source and must say so.'%(F/'.venv',F/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python'),F/'requirements.graphify.lock')
+    install='Optional: python -m venv "%s" && "%s" -m pip install --only-binary :all: --require-hashes -r "%s" (about 180 MB), or put graphify on PATH, or set CREWKIT_GRAPHIFY or git config crewkit.graphify. Without it agents search the source and must say so.'%(F/'.venv',F/'.venv'/('Scripts/python.exe' if os.name=='nt' else 'bin/python'),F/'requirements.graphify.lock')
     r.add('GR01','graph',PASS if g else SKIP,'graphify found: '+str(g) if g else 'graphify not installed (optional)','graphify on PATH, crewkit.graphify, CREWKIT_GRAPHIFY or the framework venv','missing',install,required=False)
     if not g:r.add('GR02','graph',SKIP,'graphify unavailable','fresh graph','not checked','Agents fall back to source search and report the limitation.',required=False);return
     s=subprocess.run([sys.executable,str(F/'scripts/graph.py'),'status','--json'],cwd=p,capture_output=True,text=True)
@@ -281,7 +287,7 @@ def check_graph(r,p):
 
 def check_tools(r,profile):
     r.add('TL01','tools',PASS if sys.version_info>=(3,11) else FAIL,'python '+sys.version.split()[0],'python 3.11 or newer','%d.%d'%sys.version_info[:2],'Install Python 3.11+.')
-    r.add('TL02','tools',PASS if shutil.which('git') else FAIL,'git on PATH' if shutil.which('git') else 'git missing','git available','missing','Install git.')
+    r.add('TL02','tools',PASS if crewkit.which_outside_cwd('git') else FAIL,'git on PATH' if crewkit.which_outside_cwd('git') else 'git missing','git available','missing','Install git.')
     exes=sorted({c[0] for c in profile.get('commands',{}).values() if c})
     missing=[e for e in exes if not shutil.which(e)]
     r.add('TL03','tools',WARN if missing else PASS,'project commands need: '+short(missing) if missing else 'project command tools found: '+short(exes),'tools used by project commands exist',f'{len(missing)} missing','Install them before running verification.',required=False)
@@ -382,6 +388,7 @@ def main(p,project,deep,as_json,workflow=None):
     check_graph(r,p)
     check_coordination(r,p,profile,deep)
     check_tools(r,profile)
+    check_locks(r)
     import tools
     if workflow and workflow not in tools.REG['workflows']:r.add('TL09','tools',FAIL,'unknown workflow '+workflow+'; known: '+', '.join(tools.REG['workflows']),'a known workflow','unknown','Use one of the listed workflows, or omit --workflow.')
     else:tools.check(r,p,profile,deep,workflow)

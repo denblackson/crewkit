@@ -48,7 +48,7 @@ python "$f/scripts/crewkit.py" doctor .
 
 The project owns its profile in `.ai/project.json`; without one, bootstrap writes a base starter there. Use the generated .ai/project.json as a starting point. Configure the verified base branch, repository, source_roots, commands as argument arrays, sensitive paths, worktree policy and integrations. Add backend, distributed, web and a design reference as needed. Keep secrets out of profiles. Use a distinct profile name for each repository.
 
-The update command syncs reviewed local sources. Before upgrading a dependency, review its license, diff and hashes, then run the tests. Versions remain pinned between updates.
+The update command syncs reviewed local sources. Before upgrading a dependency, review its license, diff and hashes, then run the tests. Versions remain pinned between updates. Both Python locks list the sha256 of every file of each pinned release, so one lock works on Windows, Linux and macOS; `--prepare` installs with `--require-hashes`, and the doctor warns about an entry without hashes (FW07). When a pin changes, replace its hashes with the ones PyPI publishes for the new release.
 
 ## Project-local sources
 
@@ -89,9 +89,10 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 ## Dependencies
 
 - Core (crewkit.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
-- Tests: `requirements.test.lock` (PyYAML). Install with `python -m venv .venv` and `.venv/Scripts/python -m pip install -r requirements.test.lock`.
+- Tests: `requirements.test.lock` (PyYAML). Install with `python -m venv .venv` and `.venv/Scripts/python -m pip install --only-binary :all: --require-hashes -r requirements.test.lock`.
+- Windows: CrewKit scripts never run a bare tool name (`git`, or the first word of a profile command) from the current directory. Give a project-local tool in `commands` an explicit path such as `./gradlew.bat`. Absolute `CREWKIT_GRAPHIFY` and `crewkit.graphify` values keep working.
 - Tool inventory: `python .ai/scripts/tools.py [--deep] [--workflow architecture|ui-smoke|delivery|css-only]` (framework: `crewkit.py tools ROOT`) reports each tool's level and fallback, and `doctor --workflow NAME` makes a missing tool a limitation only for the workflow that needs it. `--prepare TOOL --yes` installs pinned Graphify or Playwright CLI into the framework folder after approval. The agent-verified level is never computed: it comes only from a real provider session's tool evidence.
-- Optional Graphify: `requirements.graphify.lock` (graphifyy 0.9.130 and its tree-sitter grammars, about 180 MB). Found through `CREWKIT_GRAPHIFY`, `git config crewkit.graphify`, `PATH` or the framework `.venv`. Install: `python -m venv .venv` in the framework checkout, then `.venv/Scripts/python -m pip install -r requirements.graphify.lock` (`.venv/bin/python` on Linux and macOS); the doctor prints the exact command (GR01). Without it the doctor reports SKIP and agents search source directly and disclose it. The graph is AST only: it sees static type and call edges, not DI registration, routing keys in strings or configuration, reflection or generated code. When the graph is used, reports carry one Graph evidence line (routing policy, Code graph).
+- Optional Graphify: `requirements.graphify.lock` (graphifyy 0.9.130 and its tree-sitter grammars, about 180 MB). Found through `CREWKIT_GRAPHIFY`, `git config crewkit.graphify`, `PATH` or the framework `.venv`. Install: `python -m venv .venv` in the framework checkout, then `.venv/Scripts/python -m pip install --only-binary :all: --require-hashes -r requirements.graphify.lock` (`.venv/bin/python` on Linux and macOS); the doctor prints the exact command (GR01). Without it the doctor reports SKIP and agents search source directly and disclose it. The graph is AST only: it sees static type and call edges, not DI registration, routing keys in strings or configuration, reflection or generated code. When the graph is used, reports carry one Graph evidence line (routing policy, Code graph).
 - Optional Playwright CLI: `tools/package.json`, installed on demand for the web profile.
 - Backups: `crewkit.py sync` keeps the 3 newest valid backups per checkout, anything with a file named `keep` inside the backup folder, and drops backup keys whose checkout is gone. Tests set `CREWKIT_BACKUPS` to a temporary folder.
 

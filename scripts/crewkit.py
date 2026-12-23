@@ -2,6 +2,7 @@
 from pathlib import Path
 import argparse,datetime,hashlib,json,os,re,shutil,subprocess,sys,tempfile,time,tomllib
 from string import Template
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath','1')  # Windows: never resolve a bare tool name (git) from the current directory
 F=Path(__file__).resolve().parents[1]
 T=F/'core/templates'
 LOCK='.ai/crewkit.lock.json'

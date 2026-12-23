@@ -1,6 +1,8 @@
 """Run one explicitly selected trusted profile command from a managed checkout."""
 import datetime,subprocess,sys,os,json,hashlib,time,shutil,tempfile
 from pathlib import Path
+INHERITED=dict(os.environ)
+os.environ.setdefault('NoDefaultCurrentDirectoryInExePath','1')  # Windows: never resolve a bare tool name (git) from the current directory
 F=Path(__file__).resolve().parents[1]
 P=Path.cwd().resolve()
 subprocess.run([sys.executable,F/'scripts/crewkit.py','doctor',P],check=True)
@@ -22,7 +24,7 @@ folder.mkdir(exist_ok=True)
 record=dict(command=commands[name],sha=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),inputs=fingerprint(),timestamp=datetime.datetime.now(datetime.UTC).isoformat())
 start=time.monotonic()
 try:
-    code=subprocess.run(cmd).returncode
+    code=subprocess.run(cmd,env=INHERITED).returncode  # the project's own command keeps its original environment
     result='passed' if code==0 else 'failed'
 except OSError:
     code=127

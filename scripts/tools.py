@@ -30,8 +30,16 @@ def venv_python():
 def pinned(spec,lock=None):
     if lock:
         for line in (F/lock).read_text(encoding='utf8').splitlines():
-            if line.lower().startswith(spec.lower()+'=='):return line.split('==')[1].strip()
+            if line.lower().startswith(spec.lower()+'=='):return line.split('==')[1].split()[0]
     return json.loads((F/'tools/package.json').read_text(encoding='utf8'))['dependencies'].get(spec)
+HASHED=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*==[A-Za-z0-9][A-Za-z0-9.!+_-]*(\s+--hash=sha256:[0-9a-f]{64})+')
+def unhashed(lock):
+    """Requirements of a lock that are not an exact pin with sha256 hashes; an unreadable or empty lock counts as one finding."""
+    try:text=(F/lock).read_text(encoding='utf8')
+    except (OSError,ValueError):return [lock+' unreadable']
+    lines=[x.strip() for x in re.sub(r'\\\r?\n',' ',text).splitlines()]
+    lines=[x for x in lines if x and not x.startswith('#')]
+    return [x.split()[0] for x in lines if not HASHED.fullmatch(x)] if lines else [lock+' empty']
 def clean_env():
     """What a fresh agent session has: no CrewKit variables inherited from whoever started this check."""
     return {k:v for k,v in os.environ.items() if not k.startswith('CREWKIT_') and not re.search(r'(?i)token|secret|password|api_?key',k)}
@@ -151,7 +159,7 @@ def prepare_plan(tid):
     npm=exe('npm') or ('npm.cmd' if os.name=='nt' else 'npm')
     if 'lock' in ins:
         v=F/ins['venv'];py=v/('Scripts/python.exe' if os.name=='nt' else 'bin/python')
-        return ([[sys.executable,'-I','-m','venv',str(v)]] if not py.is_file() else [])+[[str(py),'-I','-m','pip','install','--disable-pip-version-check','--only-binary',':all:','-r',str(F/ins['lock'])]]
+        return ([[sys.executable,'-I','-m','venv',str(v)]] if not py.is_file() else [])+[[str(py),'-I','-m','pip','install','--disable-pip-version-check','--only-binary',':all:','--require-hashes','-r',str(F/ins['lock'])]]
     return [[npm,'ci','--ignore-scripts','--prefix',str(F/ins['npm'])]]
 def prepare(p,tid,yes,dry):
     """Install a pinned optional tool into the framework's own isolated folder. Never global, never without approval, idempotent."""
@@ -161,7 +169,7 @@ def prepare(p,tid,yes,dry):
     have=inventory(p,False,[tid])[tid]
     if have['present']:print(f'{tid}: already prepared (executable); nothing to do');return 0
     ins=REG['tools'][tid]['install']
-    print(f'{tid}: not ready (level {have["level"]}). Plan, size {ins["size"]}, network access to the package index, versions pinned by '+(ins.get('lock') or 'tools/package-lock.json')+(' (no content hashes: pip trusts the index; wheels only)' if 'lock' in ins else ' (integrity hashes, install scripts disabled)')+':')
+    print(f'{tid}: not ready (level {have["level"]}). Plan, size {ins["size"]}, network access to the package index, versions pinned by '+(ins.get('lock') or 'tools/package-lock.json')+(' (sha256 hashes required by pip; wheels only)' if 'lock' in ins else ' (integrity hashes, install scripts disabled)')+':')
     for c in plan:print('  '+tidy(' '.join(c)))
     if dry:return 0
     if not yes and policy(p,tid)!='auto':print('Approval needed: run again with --yes to prepare it (or set "tools": {"%s": "auto"} in .ai/project.json).'%tid);return 2
