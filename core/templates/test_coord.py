@@ -836,6 +836,126 @@ Retry policy for refunds.
         self.assertEqual(self.rentry(rid)['notifications'], history)
         self.assertEqual(len(json.loads(self.command('report', 'list', '--all').stdout)), 1)
 
+    def packet(self, verification, name="task-31", folder=None, **fields):
+        path = (folder or self.root) / ".ai/tasks" / (name + ".json")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record = json.loads(self.command("list").stdout)["31"]
+        path.write_text(json.dumps(dict(dict(task_id=name, worktree=record["worktree"], verification=verification), **fields)), encoding="utf-8")
+        return path
+
+    def claimed(self):
+        spec = self.base / "gate.json"
+        spec.write_text(json.dumps([self.entry("backend", 31, "src/gate")]))
+        self.assertEqual(self.command("reserve", "backend", spec).returncode, 0)
+        evidence = self.root / ".ai/artifacts/31/tests.log"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text("Ran 3 tests OK")
+        return ".ai/artifacts/31/tests.log"
+
+    def complete(self, *extra):
+        return self.command("update", "backend", "31", "--status", "COMPLETED", *extra)
+
+    def test_a_packet_that_stopped_at_the_design_cannot_complete(self):
+        log = self.claimed()
+        self.packet([], stages={"design_decision": "approved"})
+        before = self.command("list").stdout
+        result = self.complete("--pr", "5")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("task-31.json", result.stderr)
+        self.assertIn("verification is empty", result.stderr)
+        self.assertEqual(self.command("list").stdout, before)
+        refused = self.report("backend", 31)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("verification is empty", refused.stderr)
+        self.assertEqual(json.loads(self.command("report", "list").stdout), [])
+        # Work that is not finished is never held up.
+        self.assertEqual(self.command("update", "backend", "31", "--status", "BLOCKED").returncode, 0)
+        self.assertEqual(self.report("backend", 31, kind="blocked", title="Blocked").returncode, 0)
+        self.packet([f"unit tests 3/3: {log}"])
+        self.assertEqual(self.report("backend", 31).returncode, 0)
+        result = self.complete()
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_a_check_counts_only_with_a_stored_result(self):
+        log = self.claimed()
+        (self.root / ".ai/artifacts/31/empty.log").write_text("")
+        (self.root / "src").mkdir()
+        (self.root / "src/a.test.ts").write_text("x")
+        outside = self.base / "scratch.log"
+        outside.write_text("352 passed")
+        for entry in ("mutation check fails without the code", "tests: .ai/artifacts/31/gone.log", "tests: .ai/artifacts/31/empty.log",
+                      "tests: .ai/artifacts/31", "tests: src/a.test.ts", f"tests: {outside}", "tests: .ai/artifacts/../../src/a.test.ts",
+                      {"check": "tests", "result": "3 passed"}, 7, None, "bad .ai/artifacts/\x00 path",
+                      "not run", {"check": "tests passed", "note": "not run on Linux"}, "tests: //host.invalid/share/x.log"):
+            with self.subTest(entry=entry):
+                self.packet([f"unit tests: {log}", entry])
+                result = self.complete()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("no stored result", result.stderr)
+                self.assertNotIn("unit tests", result.stderr)
+        (self.root / ".ai/artifacts/31/run 2.log").write_text("OK")
+        for entry in (f"tests:{log},other", f"tests: {log}:12", "tests: .ai/artifacts/31/run 2.log", f"tests: {log}".replace("/", "\\"),
+                      {"check": "tests", "evidence": [log]}, {"check": "tests", "runs": [{"log": log}]}, f"tests ({log}).", f"tests: `{log}`", f"tests: {(self.root / log).as_posix()}", {"check": "tests", "evidence": log},
+                      "not run: full Media suite, no shared code changed", {"check": "Media", "result": "Not run, unchanged"}):
+            with self.subTest(entry=entry):
+                self.packet([f"unit tests: {log}", entry])
+                self.assertEqual(self.complete().returncode, 0)
+
+    def test_the_packet_is_found_by_worktree_issue_or_name(self):
+        log = self.claimed()
+        for number, value in enumerate((str(self.base / "elsewhere"), "", ".", "bad \x00", "//host.invalid/share/x", 5)):
+            self.packet([], name=f"other-{number}", worktree=value)         # packets of other tasks never matter
+        (self.root / ".ai/tasks/other-nested.json").write_text("[" * 200_000)
+        result = self.complete()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("no task packet", result.stderr)
+        for name, fields in (("31", {}), ("issue-31", {}), ("task-31", {}), ("reactions", {"issue": 31}), ("text", {"issue": "#31"})):
+            with self.subTest(name=name):
+                path = self.packet([], name=name, worktree=None, **fields)
+                self.assertIn("verification is empty", self.complete().stderr)
+                path.unlink()
+        live = self.packet([], name="issue-31", worktree=None)
+        for damaged, why in (("{", "readable"), ("[]", "readable"), ("[" * 200_000, "readable"), ('{"x": "' + "y" * 1_000_001 + '"}', "readable"),
+                             ('{"verification": "all passed"}', "not a list")):
+            live.write_text(damaged)
+            result = self.complete()
+            self.assertNotEqual(result.returncode, 0, damaged[:40])
+            self.assertIn(why, result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+        live.unlink()
+        self.packet([f"tests: {log}"], name="31")
+        live.mkdir()                                                        # a packet that cannot be read is never passed over
+        self.assertIn("readable", self.complete().stderr)
+        live.rmdir()
+        (self.root / ".ai/tasks/31.json").unlink()
+        # A session that works in the claim's worktree may keep its packet and results there.
+        worktree = Path(json.loads(self.command("list").stdout)["31"]["worktree"])
+        stored = worktree / log
+        stored.parent.mkdir(parents=True)
+        stored.write_text("ok")
+        (self.root / log).unlink()
+        self.packet([f"tests: {log}"], folder=worktree)
+        result = self.complete()
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_the_packet_changed_last_is_the_live_one(self):
+        log = self.claimed()
+        old, live = self.packet([], name="benchmark-31"), self.packet([f"tests: {log}"], name="issue-31")
+        os.utime(old, (1_000_000_000, 1_000_000_000))
+        self.assertEqual(self.complete().returncode, 0)
+        os.utime(live, (900_000_000, 900_000_000))
+        result = self.complete()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("benchmark-31.json", result.stderr)
+
+    def test_the_gate_leaves_replays_and_other_sessions_alone(self):
+        log = self.claimed()
+        self.packet([f"tests: {log}"])
+        rid = self.rid(self.report("backend", 31))
+        self.packet([])
+        self.assertEqual(self.rid(self.report("backend", 31)), rid)          # the same report again is still the same report
+        self.assertEqual(self.report("reviewer", 31, title="Review").returncode, 0)
+
     def test_report_lifecycle_distinguishes_every_state(self):
         rid = self.rid(self.report())
         stored = (self.root / ".ai/claims/reports" / (rid + ".md")).read_text(encoding="utf-8")
