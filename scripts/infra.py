@@ -40,7 +40,7 @@ def check_framework(r,lock,stale=None):
     man=jload(F/'manifest.json').get('version')
     r.add('FW01','framework',PASS if ver==man==lock.get('version') else FAIL,f'VERSION {ver}, manifest {man}, lock {lock.get("version")}','all three equal',f'{ver}/{man}/{lock.get("version")}','Run sync after fixing VERSION or manifest.json in the framework.')
     rc,head=git(F,'rev-parse','HEAD')
-    if crewkit.is_temp(F) and not os.environ.get('CREWKIT_ALLOW_TEMP'):r.add('FW06','framework',WARN,'this CrewKit installation is inside the temporary directory','durable installation','temporary','Clone CrewKit to a durable folder such as ~/crewkit and point crewkit.home at it; backups and receipts here can be lost.')
+    if crewkit.is_temp(F) and not os.environ.get('CREWKIT_ALLOW_TEMP'):r.add('FW06','framework',WARN,'this CrewKit installation is inside the temporary directory','durable installation','temporary','Clone CrewKit to a durable folder such as ~/crewkit/framework and point crewkit.home at it; backups and receipts here can be lost.')
     fw=lock.get('framework',{})
     rev=fw.get('revision')
     have=rc==0 and bool(rev) and subprocess.run(['git','-C',str(F),'cat-file','-e',rev+'^{commit}'],capture_output=True).returncode==0

@@ -58,7 +58,7 @@ The command exits with 1 when the claims registry is missing, when a registry fi
 
 ## Set up another project
 
-Shared AI configuration (AGENTS.md, CLAUDE.md, .ai, .agents, .claude, .codex) is tracked in Git. Machine-local state (.ai/claims, .ai/tasks, .ai/cache, .ai/artifacts, .claude/settings.local.json, .claude/worktrees, secrets) stays untracked. Add core/templates/gitattributes.snippet to the repository's .gitattributes so hash-locked files keep LF on every platform. The prepare command appends only the missing machine-local ignore entries to Git's info/exclude and never hides shared files. A fresh clone or linked worktree that already tracks the configuration is attached on its first bootstrap, sync or update after its files match the lock. Set CREWKIT_HOME or run git config crewkit.home PATH so the generated bootstrap script can find the framework; no local path is stored in tracked files.
+Shared AI configuration (AGENTS.md, CLAUDE.md, .ai, .agents, .claude, .codex) is tracked in Git. Machine-local state (.ai/claims, .ai/tasks, .ai/cache, .ai/artifacts, .claude/settings.local.json, .claude/worktrees, secrets) stays untracked. Add core/templates/gitattributes.snippet to the repository's .gitattributes so hash-locked files keep LF on every platform. The prepare command appends only the missing machine-local ignore entries to Git's info/exclude and never hides shared files. A fresh clone or linked worktree that already tracks the configuration is attached on its first bootstrap, sync or update after its files match the lock. Bootstrap keeps the revision that the branch tracks, so a new task worktree starts clean; only sync moves a checkout to the revision of this framework. Set CREWKIT_HOME or run git config crewkit.home PATH so the generated bootstrap script can find the framework; no local path is stored in tracked files.
 
 ~~~powershell
 python "$f/scripts/crewkit.py" prepare . --dry-run
@@ -128,10 +128,13 @@ Experimental (v0.2.0). Feature freeze: changes are driven by problems found in r
 ## Quick start
 
 ```
-git clone https://github.com/denblackson/crewkit.git
+git clone https://github.com/denblackson/crewkit.git ~/crewkit/framework
+mkdir ~/crewkit/projects
 ```
 
-Open it in Codex or Claude Code and say: "Analyze this framework and configure it for my project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
+`framework` is the installation. `projects` holds the worktrees, clones and temporary files of all your projects.
+
+Open your project in Codex or Claude Code and say: "Set up CrewKit from ~/crewkit/framework in this project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
 
 ## License
 

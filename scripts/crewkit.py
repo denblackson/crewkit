@@ -23,6 +23,14 @@ def remember_home(p):
     if os.environ.get('CREWKIT_HOME'):return
     got=subprocess.run(['git','-C',str(p),'config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
     if not got:subprocess.run(['git','-C',str(p),'config','--local','crewkit.home',F.as_posix()],check=True)
+def remember_workspace(p):
+    """In the one-folder layout (framework/ next to projects/) keep the project's working files in projects/. Never overwrites."""
+    projects=F.parent/'projects'
+    if F.name.casefold()!='framework' or not projects.is_dir() or projects.resolve()!=projects:return
+    def git(*args):return subprocess.run(['git','-C',str(p),*args],capture_output=True,text=True,encoding='utf-8').stdout
+    primary=Path(git('worktree','list','--porcelain','-z').split('\0')[0][9:]).resolve()
+    if primary.is_relative_to(projects) or projects.is_relative_to(primary):return   # coord.py refuses such a workspace
+    if not git('config','--get','crewkit.workspace').strip():subprocess.run(['git','-C',str(p),'config','--local','crewkit.workspace',str(projects)],check=True)
 def check(ok,msg):
     if not ok:raise ValueError(msg)
 def safe(p):
@@ -224,6 +232,15 @@ def write(path,b):
     path.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as t:t.write(b)
     os.replace(t.name,path)
+def line_endings(b):
+    lf=b.replace(b'\r\n',b'\n')
+    return b,lf,lf.replace(b'\n',b'\r\n')
+def installed(p,files):
+    """True when every file of the lock is present and differs from it by line endings at most."""
+    return all((b:=safe(p/k)) is not None and h in map(sha,line_endings(b)) for k,h in files.items())
+def check_ignored(p):
+    bad=unignored(p,list(LOCAL.values()))
+    check(not bad,'configure local git info/exclude (run prepare) so machine-local AI paths stay untracked '+str(bad[:3]))
 def run(a):
     p=Path(a.root).resolve()
     def git(*args):return subprocess.check_output(['git','-C',p,*args]).decode().strip()
@@ -238,7 +255,7 @@ def run(a):
         if missing and not a.dry_run:
             with target.open('ab') as stream:stream.write(('\n'+'\n'.join(missing)+'\n').encode())
         return
-    check(a.action!='bootstrap' or os.environ.get('CREWKIT_ALLOW_TEMP') or not is_temp(F),'CrewKit is installed in a temporary directory, so its backups and receipts would be lost; clone it to a durable folder such as ~/crewkit')
+    check(a.action!='bootstrap' or os.environ.get('CREWKIT_ALLOW_TEMP') or not is_temp(F),'CrewKit is installed in a temporary directory, so its backups and receipts would be lost; clone it to a durable folder such as ~/crewkit/framework')
     vault,receipt=vault_of(p)
     lock=safe(p/LOCK)
     legacy=safe(p/LEGACY_LOCK) if lock is None else None
@@ -265,13 +282,23 @@ def run(a):
     check(re.fullmatch('[A-Za-z0-9_-][A-Za-z0-9_.-]*',name),'invalid profile')
     c=source_dir(name,p)
     if a.action=='bootstrap' and not a.dry_run and not (p/'.ai/project.json').exists():write(p/'.ai/project.json',encode(default_profile(name)))
-    if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p)
+    if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p);remember_workspace(p)
     profile,source=load_profile(name,p,old.get('files',{}))
     profile=with_runtime(profile,source,old.get('files',{}))
     if behind:
         step=advanced(p,lock,safe(receipt),profile,c)
         check(step,'lock differs from external receipt, inspect before sync')
         print('lock is a verified step forward of the receipt:',step)
+    if a.action=='bootstrap' and lock and not legacy and installed(p,json.loads(lock)['files']):
+        # A clone or worktree keeps the revision its branch tracks. Only sync moves it to this framework's revision.
+        check_ignored(p)
+        if not a.dry_run:
+            for k,h in json.loads(lock)['files'].items():
+                b=safe(p/k)
+                if sha(b)!=h:write(p/k,next(v for v in line_endings(b) if sha(v)==h))
+            write(receipt,lock)
+        print('0 changes, kept the tracked configuration; run sync to update it to this framework')
+        return
     expected=old.get('files',{}).copy()
     if a.action=='adopt':
         check(not lock and name==p.name and (c/'inventory.json').exists(),'adoption requires original inventory')
@@ -298,8 +325,7 @@ def run(a):
             for f in (p/base).rglob('*'):
                 if f.is_file() and f.relative_to(p).as_posix() not in desired:
                     raise ValueError('unmanaged discovery file, merge first '+str(f))
-    bad=unignored(p,list(LOCAL.values()))
-    check(not bad,'configure local git info/exclude (run prepare) so machine-local AI paths stay untracked '+str(bad[:3]))
+    check_ignored(p)
     changes={}
     for k,b in desired.items():
         check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
