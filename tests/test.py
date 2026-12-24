@@ -329,6 +329,77 @@ class Discovery(unittest.TestCase):
         for need in ('00 - First Mate','CHAT_SETUP_GUIDE.md','primary engineering partner','never invoke them by hand','none are created for you'):self.assertIn(need,setup)
         self.assertIn('## 00 - First Mate',guide);self.assertIn('00 - First Mate',start);self.assertIn('never to a temporary or scratch folder',start)
         self.assertIn('Never use a temporary',setup)
+    def workspace(self,p):
+        return subprocess.run(['git','-C',str(p),'config','--local','--get','crewkit.workspace'],text=True,capture_output=True).stdout.strip()
+    def test_projects_folder_next_to_framework_becomes_the_workspace(self):
+        env=dict(self.env,CREWKIT_ALLOW_TEMP='1');home=self.t.resolve()/'kit';shutil.copytree(self.framework_copy(),home/'framework')
+        fw=home/'framework';alone=self.project('alone')
+        self.run_cli(fw,'prepare',alone,env=env);self.run_cli(fw,'bootstrap',alone,env=env);self.assertEqual(self.workspace(alone),'')
+        projects=home/'projects';projects.mkdir()
+        self.run_cli(fw,'sync',alone,env=env);self.assertEqual(Path(self.workspace(alone)),projects)
+        r=subprocess.run([sys.executable,'.ai/scripts/coord.py','workspace','clones','x'],cwd=alone,text=True,capture_output=True)
+        self.assertEqual(r.returncode,0,r.stderr);self.assertTrue(Path(json.loads(r.stdout)['path']).is_relative_to(projects))
+        chosen=self.project('chosen');subprocess.run(['git','-C',str(chosen),'config','--local','crewkit.workspace','/somewhere/else'],check=True)
+        inside=projects/'clone';subprocess.run(['git','init','-q',str(inside)],check=True)
+        for p in (chosen,inside):self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env)
+        self.assertEqual(self.workspace(chosen),'/somewhere/else');self.assertEqual(self.workspace(inside),'')
+    def test_projects_folder_next_to_another_checkout_is_left_alone(self):
+        fw=self.framework_copy();(self.t/'projects').mkdir();env=dict(self.env,CREWKIT_ALLOW_TEMP='1');p=self.project('a')
+        self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env);self.assertEqual(self.workspace(p),'')
+    def test_bootstrap_of_a_clone_keeps_the_tracked_revision(self):
+        fw=self.framework_copy();env=dict(self.env,CREWKIT_ALLOW_TEMP='1');p=self.project('a')
+        def git(root,*args):return subprocess.run(['git','-c','core.autocrlf=false','-c','user.name=T','-c','user.email=t@example.invalid','-C',str(root),*args],check=True,text=True,capture_output=True).stdout
+        self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env);git(p,'add','.');git(p,'commit','-qm','config')
+        policy=fw/'core/policies/delivery.md';policy.write_bytes(policy.read_bytes()+b'\nNewer framework rule.\n')
+        c=self.t/'clone';git(self.t,'clone','-q',str(p),str(c))
+        refused=self.run_cli(fw,'bootstrap',c,env=env,ok=False);self.assertNotEqual(refused.returncode,0);self.assertIn('exclude',refused.stderr)
+        self.run_cli(fw,'prepare',c,env=env)
+        crlf=c/'.ai/policies/routing.md';crlf.write_bytes(crlf.read_bytes().replace(b'\n',b'\r\n'))
+        dry=subprocess.run([sys.executable,fw/'scripts/crewkit.py','bootstrap',c,'--dry-run'],text=True,capture_output=True,env=env)
+        self.assertIn('1 changes, kept',dry.stdout);self.assertIn(b'\r',crlf.read_bytes())
+        for _ in range(2):self.assertIn('kept the tracked configuration',self.run_cli(fw,'bootstrap',c,env=env).stdout)
+        self.assertEqual(git(c,'status','--porcelain'),'');self.assertNotIn(b'\r',crlf.read_bytes())
+        self.assertNotIn('Newer framework rule.',(c/'.ai/policies/delivery.md').read_text(encoding='utf8'))
+        self.run_cli(fw,'sync',c,env=env);self.assertIn('Newer framework rule.',(c/'.ai/policies/delivery.md').read_text(encoding='utf8'))
+        (c/'.ai/policies/delivery.md').write_text('edited');bad=self.run_cli(fw,'bootstrap',c,env=env,ok=False)
+        self.assertNotEqual(bad.returncode,0);self.assertIn('local change',bad.stderr)
+    def test_new_worktree_works_after_a_framework_release(self):
+        fw=self.framework_copy();env=dict(self.env,CREWKIT_ALLOW_TEMP='1');p=self.project('a')
+        def git(root,*args):return subprocess.run(['git','-c','core.autocrlf=false','-c','user.name=T','-c','user.email=t@example.invalid','-C',str(root),*args],check=True,text=True,capture_output=True).stdout
+        git(fw,'init','-q');git(fw,'add','.');git(fw,'commit','-qm','one')
+        self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env);git(p,'add','.');git(p,'commit','-qm','config')
+        old=(fw/'VERSION').read_text().strip();(fw/'VERSION').write_text('9.9.9\n');m=fw/'manifest.json';m.write_text(m.read_text().replace(old,'9.9.9'))
+        shutil.copytree(fw/'core/skills/crewkit-verify',fw/'core/skills/crewkit-extra');s=fw/'core/skills/crewkit-extra/SKILL.md';s.write_text(s.read_text(encoding='utf8').replace('name: crewkit-verify','name: crewkit-extra'),encoding='utf8')
+        (fw/'core/roles/extra.md').write_text((fw/'core/roles/reviewer.md').read_text(encoding='utf8'),encoding='utf8')
+        git(fw,'add','.');git(fw,'commit','-qm','two')
+        w=self.t/'task';git(p,'worktree','add','-q','-b','task',str(w))
+        r=subprocess.run([sys.executable,p/'.ai/scripts/bootstrap.py',w],text=True,capture_output=True,env=env,cwd=p)
+        self.assertEqual(r.returncode,0,r.stdout+r.stderr);self.assertIn('FW05',r.stdout);self.assertEqual(git(w,'status','--porcelain'),'')
+        (w/'.agents/skills/crewkit-design/SKILL.md').unlink()
+        d=self.run_cli(fw,'doctor',w,env=env,ok=False);self.assertNotEqual(d.returncode,0);self.assertIn('[FAIL] SK01',d.stdout)
+    def test_bootstrap_refuses_a_crafted_lock(self):
+        fw=self.framework_copy();env=dict(self.env,CREWKIT_ALLOW_TEMP='1');p=self.project('a')
+        self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env);lock=p/'.ai/crewkit.lock.json';good=json.loads(lock.read_text(encoding='utf8'))
+        sys.path.insert(0,str(F/'scripts'));import crewkit
+        outside=self.t/'outside.txt';outside.write_bytes(b'one\r\ntwo\r\n')
+        def attempt(files):
+            shutil.rmtree(self.t/'bk',ignore_errors=True);lock.write_text(json.dumps(dict(good,files=files)),encoding='utf8')
+            return self.run_cli(fw,'bootstrap',p,env=env,ok=False)
+        for key in (outside.resolve().as_posix(),'.git/config','../outside.txt','.ai/scripts/../../../outside.txt'):
+            r=attempt(dict(good['files'],**{key:crewkit.sha(b'one\ntwo\n')}));self.assertNotEqual(r.returncode,0,key);self.assertIn('ValueError',r.stderr)
+        self.assertEqual(outside.read_bytes(),b'one\r\ntwo\r\n')
+        for files in ({},{k:v for k,v in good['files'].items() if k!='CLAUDE.md'}):
+            r=attempt(files);self.assertNotEqual(r.returncode,0,r.stdout);self.assertIn('local change',r.stderr)
+    def test_workspace_waits_for_reserved_tasks_and_ignores_a_global_value(self):
+        home=self.t.resolve()/'kit';shutil.copytree(self.framework_copy(),home/'framework');fw=home/'framework';(home/'projects').mkdir()
+        cfg=self.t/'globalconfig';cfg.write_text('[crewkit]\n\tworkspace = /unused\n');env=dict(self.env,CREWKIT_ALLOW_TEMP='1',GIT_CONFIG_GLOBAL=str(cfg));p=self.project('a')
+        self.run_cli(fw,'prepare',p,env=env);claims=p/'.ai/claims/active.json';claims.parent.mkdir(parents=True);claims.write_text('{"1":{"agent":"x"}}')
+        self.assertIn('workspace unchanged',self.run_cli(fw,'bootstrap',p,env=env).stdout);self.assertEqual(self.workspace(p),'')
+        claims.write_text('{}');self.run_cli(fw,'sync',p,env=env);self.assertEqual(Path(self.workspace(p)),home/'projects')
+    def test_python_free_setup_copies_every_file_the_guidance_names(self):
+        setup=(F/'SETUP.md').read_text(encoding='utf8')
+        for need in ('core/templates/WORKFLOW.md','core/templates/packet.json','core/vendor/web/','core/vendor/local/','`.claude/worktrees/`'):self.assertIn(need,setup)
+        for path in ('core/templates/WORKFLOW.md','core/templates/packet.json','core/vendor/web','core/vendor/local'):self.assertTrue((F/path).exists())
     def test_one_folder_layout_is_documented(self):
         setup=(F/'SETUP.md').read_text(encoding='utf8');start=(F/'START_HERE.md').read_text(encoding='utf8')
         for text in (setup,start):self.assertLess(text.index('`~/crewkit/framework`'),text.index('then `~/crewkit`'))

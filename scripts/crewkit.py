@@ -23,6 +23,19 @@ def remember_home(p):
     if os.environ.get('CREWKIT_HOME'):return
     got=subprocess.run(['git','-C',str(p),'config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
     if not got:subprocess.run(['git','-C',str(p),'config','--local','crewkit.home',F.as_posix()],check=True)
+def remember_workspace(p):
+    """In the one-folder layout (framework/ next to projects/) keep the project's working files in projects/. Never overwrites."""
+    projects=F.parent/'projects'
+    if F.name.casefold()!='framework' or not projects.is_dir() or projects.resolve()!=projects:return
+    def git(*args):return subprocess.run(['git','-C',str(p),*args],capture_output=True,text=True,encoding='utf-8').stdout
+    primary=Path(git('worktree','list','--porcelain','-z').split('\0')[0][9:]).resolve()
+    if primary.is_relative_to(projects) or projects.is_relative_to(primary):return   # coord.py refuses such a workspace
+    if git('config','--local','--get','crewkit.workspace').strip():return
+    claims=safe(primary/'.ai/claims/active.json')
+    if claims and json.loads(claims):   # a reservation records its folder, so moving the workspace would strand it
+        print('workspace unchanged while tasks are reserved; run sync after they finish to use',projects)
+        return
+    subprocess.run(['git','-C',str(p),'config','--local','crewkit.workspace',str(projects)],check=True)
 def check(ok,msg):
     if not ok:raise ValueError(msg)
 def safe(p):
@@ -224,6 +237,22 @@ def write(path,b):
     path.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as t:t.write(b)
     os.replace(t.name,path)
+def line_endings(b):
+    lf=b.replace(b'\r\n',b'\n')
+    return b,lf,lf.replace(b'\n',b'\r\n')
+def installed(p,files):
+    """True when every file of the lock is present and differs from it by line endings at most."""
+    return all((b:=safe(p/k)) is not None and h in map(sha,line_endings(b)) for k,h in files.items())
+def check_key(k):
+    """A managed path: on the list below and inside the project."""
+    check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
+    check('..' not in Path(k).parts and ':' not in k and '\\' not in k,k)
+CORE={'AGENTS.md','.ai/engineering.md','.ai/scripts/bootstrap.py','.ai/scripts/coord.py'}
+def check_untracked(git):
+    check(not git('ls-files','--','.ai/claims','.ai/tasks','.ai/cache','.ai/artifacts','.claude/settings.local.json','.claude/worktrees'),'machine-local AI files are tracked, untrack them first')
+def check_ignored(p):
+    bad=unignored(p,list(LOCAL.values()))
+    check(not bad,'configure local git info/exclude (run prepare) so machine-local AI paths stay untracked '+str(bad[:3]))
 def run(a):
     p=Path(a.root).resolve()
     def git(*args):return subprocess.check_output(['git','-C',p,*args]).decode().strip()
@@ -238,11 +267,12 @@ def run(a):
         if missing and not a.dry_run:
             with target.open('ab') as stream:stream.write(('\n'+'\n'.join(missing)+'\n').encode())
         return
-    check(a.action!='bootstrap' or os.environ.get('CREWKIT_ALLOW_TEMP') or not is_temp(F),'CrewKit is installed in a temporary directory, so its backups and receipts would be lost; clone it to a durable folder such as ~/crewkit')
+    check(a.action!='bootstrap' or os.environ.get('CREWKIT_ALLOW_TEMP') or not is_temp(F),'CrewKit is installed in a temporary directory, so its backups and receipts would be lost; clone it to a durable folder such as ~/crewkit/framework')
     vault,receipt=vault_of(p)
     lock=safe(p/LOCK)
     legacy=safe(p/LEGACY_LOCK) if lock is None else None
     if legacy:lock=legacy
+    for k in json.loads(lock)['files'] if lock else ():check_key(k)   # before any path from the lock is read or written
     step=None
     attach=bool(lock) and not receipt.exists()
     behind=False
@@ -265,7 +295,7 @@ def run(a):
     check(re.fullmatch('[A-Za-z0-9_-][A-Za-z0-9_.-]*',name),'invalid profile')
     c=source_dir(name,p)
     if a.action=='bootstrap' and not a.dry_run and not (p/'.ai/project.json').exists():write(p/'.ai/project.json',encode(default_profile(name)))
-    if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p)
+    if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p);remember_workspace(p)
     profile,source=load_profile(name,p,old.get('files',{}))
     profile=with_runtime(profile,source,old.get('files',{}))
     if behind:
@@ -298,12 +328,22 @@ def run(a):
             for f in (p/base).rglob('*'):
                 if f.is_file() and f.relative_to(p).as_posix() not in desired:
                     raise ValueError('unmanaged discovery file, merge first '+str(f))
-    bad=unignored(p,list(LOCAL.values()))
-    check(not bad,'configure local git info/exclude (run prepare) so machine-local AI paths stay untracked '+str(bad[:3]))
+    check_ignored(p)
+    files=old.get('files',{})
+    unlisted=[k for k in desired if k not in expected and k!='.ai/project.json' and (p/k).exists()]
+    if a.action=='bootstrap' and lock and not legacy and CORE<=files.keys() and not unlisted and installed(p,json.loads(lock)['files']):
+        # A clone or worktree keeps the revision its branch tracks. Only sync moves it to this framework's revision.
+        check_untracked(git)
+        endings={k:next(v for v in line_endings(safe(p/k)) if sha(v)==h) for k,h in json.loads(lock)['files'].items() if sha(safe(p/k))!=h}
+        if not a.dry_run:
+            for k,b in endings.items():write(p/k,b)
+            write(vault/'root.txt',str(p).encode())
+            write(receipt,lock)
+        print(len(endings),'changes, kept the tracked configuration; run sync to update it to this framework')
+        return
     changes={}
     for k,b in desired.items():
-        check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
-        check('..' not in Path(k).parts and ':' not in k and '\\' not in k,k)
+        check_key(k)
         before=safe(p/k)
         check(sha(before)==expected.get(k),'local change, merge first '+k)
         if before!=b:
@@ -316,7 +356,7 @@ def run(a):
     if a.dry_run:
         print(encode(changes).decode())
         return
-    check(not git('ls-files','--','.ai/claims','.ai/tasks','.ai/cache','.ai/artifacts','.claude/settings.local.json','.claude/worktrees'),'machine-local AI files are tracked, untrack them first')
+    check_untracked(git)
     backup=vault/datetime.datetime.now().strftime('%Y%m%d-%H%M%S%f')
     backup.mkdir(parents=True)
     write(vault/'root.txt',str(p).encode())
