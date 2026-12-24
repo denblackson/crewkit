@@ -66,6 +66,33 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(len(records), 1)
         self.assertFalse((self.peer / ".ai").exists())
 
+    def test_stage_question_and_chat_are_recorded_for_the_dashboard(self):
+        chat, window = "0f" * 4 + "-0000-4000-8000-" + "a" * 12, "local_" + "0f" * 4 + "-0000-4000-8000-" + "b" * 12
+
+        def run(*args, **env):
+            clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE_", "CODEX_"))}
+            return subprocess.run([sys.executable, self.script, *args], cwd=self.root, capture_output=True, text=True, encoding="utf-8", env={**clean, **env})
+
+        def record():
+            return json.loads(run("list").stdout)["7"]
+        spec = self.base / "spec.json"
+        spec.write_text(json.dumps([self.entry("claude", 7, "docs")]))
+        self.assertEqual(run("reserve", "claude", spec).returncode, 0)
+        self.assertFalse({"chat", "stage", "ask"} & set(record()), "nothing is invented")
+        r = run("update", "claude", "7", "--stage", "test", "--ask", " Merge\n it? ", CLAUDE_CODE_SESSION_ID=chat, CLAUDE_CODE_HOST_SESSION_ID=window)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        first = record()
+        self.assertEqual((first["stage"], first["ask"]["text"], first["chat"]), ("test", "Merge it?", dict(app="claude", id=chat, window=window)))
+        self.assertEqual(run("update", "claude", "7", "--stage", "test").returncode, 0)
+        self.assertEqual((record()["stage_at"], record()["chat"]), (first["stage_at"], first["chat"]), "the same stage keeps its start")
+        self.assertEqual(run("update", "claude", "7", "--answered", CODEX_THREAD_ID=chat, CLAUDE_CODE_SESSION_ID="../x").returncode, 0)
+        self.assertNotIn("ask", record())
+        self.assertEqual(record()["chat"], dict(app="codex", id=chat))
+        for bad in (("--stage", "done"), ("--ask", " "), ("--ask", "x" * 301), ("--ask", "x", "--answered")):
+            self.assertNotEqual(run("update", "claude", "7", *bad).returncode, 0)
+        self.assertEqual(run("transfer", "claude", "7", "--to", "codex", "--human-authorized").returncode, 0)
+        self.assertNotIn("chat", record())
+
     def test_workspace_identity_shared_by_branches_and_worktrees(self):
         primary = self.workspace("ci", "verify")
         peer = self.workspace("ci", "verify", cwd=self.peer)
@@ -1186,8 +1213,9 @@ Retry policy for refunds.
         self.assertNotIn("CREWKIT", source)
         self.assertNotIn("getenv", source)
         # os.environ is read only to remove GH_REPO and GH_HOST before asking gh, and set only to stop Windows from finding
-        # git or gh in the current directory.
-        self.assertEqual(source.count("os.environ"), 2)
+        # git or gh in the current directory. The third use only notes which chat runs the command.
+        self.assertEqual(source.count("os.environ"), 3)
+        self.assertIn("    env = dict(os.environ)\n    for app, key in ((\"claude\", \"CLAUDE_CODE_SESSION_ID\"), (\"codex\", \"CODEX_THREAD_ID\")):", source)
         self.assertIn('os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")', source)
 
 

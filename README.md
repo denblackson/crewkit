@@ -23,6 +23,7 @@ python "$f/scripts/crewkit.py" doctor . --deep
 python "$f/scripts/crewkit.py" doctor . --json
 python "$f/scripts/crewkit.py" sync . --dry-run
 python "$f/scripts/crewkit.py" sync .
+python "$f/scripts/crewkit.py" dashboard . --watch --open
 python .ai/scripts/graph.py status [--json]
 python .ai/scripts/graph.py ensure
 python .ai/scripts/graph.py impact SYMBOL
@@ -33,6 +34,27 @@ python .ai/scripts/coord.py list
 ~~~
 
 The project entry point `.ai/scripts/graph.py` finds the framework through `CREWKIT_HOME` or `git config crewkit.home`, so agents never need the framework path. `ensure` reuses a fresh graph and rebuilds only when the inputs changed; freshness follows file content, the extraction rules and the Graphify version, not the commit or branch. `status --json` reports the verdict, the reason, the changed files and the coverage (files by extension, components, exclusions). `impact SYMBOL` lists inbound references grouped by component and cross-checks them against `git grep -w`, printing the files the graph has no edge for (DI registration, string routing keys, configuration). Query commands refuse a stale or missing graph unless `--allow-stale` is given. Components are found from solution and package manifests, not from project names. If a symbol is ambiguous, pass its node ID. Check the repository and its scripts before running profile commands. Each check writes a short record to .ai/artifacts. The fingerprint covers Git-visible files for local comparison. Recheck after changes to dependencies or the environment.
+
+## Local dashboard
+
+`crewkit.py dashboard ROOT` draws the tasks of a project as one read-only page. Two views show the same data and a button switches between them: a board with a column per stage, and a route with a line of stages per task. Red marks a task that waits for you, with its question and a link to its chat. The page also lists the open GitHub issues.
+
+Start it without a console: `crewkit.py dashboard ROOT --shortcut FOLDER` writes a start file, `<project> dashboard.pyw`, into a folder such as your desktop. On Windows a double click runs the dashboard in the background and opens the page; a second double click only opens the page. Make the file again after CrewKit or the project moves.
+
+- `--open` opens the page in the default browser.
+- `--watch` keeps running and redraws the page when the registry changes. An open page reloads every 15 seconds, or up to two minutes later while you type or select text. Without a running watcher the page says that it is old, one minute after it was drawn. One watcher runs per project.
+- `--stop` ends the watcher of the project, also one that was started from the start file. It can take half a minute while GitHub answers. Without it the watcher runs until you sign out.
+
+What the page shows comes from these places:
+
+- Stage, question and chat: the claim. The owner records them with `coord.py update OWNER N --stage STAGE`, `--ask "QUESTION"` and `--answered`; coord.py notes the chat by itself. A claim without a stage gets one from its status, and the page says so.
+- Name and state of a chat: the local session files of Claude Code and Codex. Their format is not documented and may change; the page then shows the agent's name instead. Only the title is taken from a transcript.
+- Issues: `gh issue list`, every 5 minutes while the watcher runs. When GitHub does not answer, the last list stays and is marked. Everything else works without a network, and no model is involved.
+- Open decisions from reports and reports between agents: `reports.json`, folded at the end of the page. The text of a report is never shown.
+
+The page is `<project>/dashboard.html` in the CrewKit projects folder: the one set as `crewkit.workspace`, or `projects/` in this checkout. Its `index.html` links all boards. `<project>` is the name and hash that `coord.py` uses for the project's workspaces, so every worktree of a project shares one page. Nothing is written into the project.
+
+The command exits with 1 when the claims registry is missing, when a registry file is damaged or cannot be read, or when ROOT is not a Git repository. For a registry problem the page says what is wrong. With `--watch` it keeps running instead.
 
 ## Set up another project
 
@@ -80,6 +102,7 @@ Run these from the framework root.
 python tests/test.py
 python tests/doctor_test.py
 python core/templates/test_coord.py
+python tests/dashboard_test.py
 python tests/worktree.py
 python tests/parity.py <checkout>   # needs PyYAML, see Dependencies
 ~~~
@@ -88,7 +111,7 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 
 ## Dependencies
 
-- Core (crewkit.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
+- Core (crewkit.py, dashboard.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
 - Tests: `requirements.test.lock` (PyYAML). Install with `python -m venv .venv` and `.venv/Scripts/python -m pip install --only-binary :all: --require-hashes -r requirements.test.lock`.
 - Windows: CrewKit scripts never run a bare tool name (`git`, or the first word of a profile command) from the current directory. Give a project-local tool in `commands` an explicit path such as `./gradlew.bat`. Absolute `CREWKIT_GRAPHIFY` and `crewkit.graphify` values keep working.
 - Code graph selection: only source files are candidates, so `.env`, certificates and key files never enter it. It also leaves out hidden paths, dependencies, build output and generated code; secret storage folders (`secrets/`, `my-secrets/`, `secrets-prod/`, `private-keys/`); files that are the values themselves (`secrets.py`, `prod.credentials.ts`); and any file with a recognizable token or private key. Code about credentials, including a `Credentials/` package, is kept unless it assigns what looks like a secret value. These are heuristics, not a guarantee.
