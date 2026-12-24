@@ -538,6 +538,12 @@ def skipped(check):
     return any(isinstance(x, str) and re.match(r"\s*not run\W+\w", x, re.I) for x in said)
 
 
+def skills_recorded(skills):
+    """Whether the packet says which domain skills apply. It is the session's own word: nothing here can prove a skill was read."""
+    entry = re.compile(r"\s*(none\s*:\s*\w|[^\s:]\S{0,99}\s*:\s*(loaded\b|not loaded\s*:\s*\w))", re.I)
+    return isinstance(skills, list) and bool(skills) and all(isinstance(x, str) and entry.match(x) for x in skills)
+
+
 def packet_check(root, record):
     """Refuse to call a claim finished while its task packet is behind. The packet changed last is the live one.
     Packets are untrusted text: bounded, and no path in them is opened outside .ai/artifacts."""
@@ -564,6 +570,9 @@ def packet_check(root, record):
         print(f"warning: no task packet for issue #{issue} in .ai/tasks, so its verification was not checked", file=sys.stderr)
         return
     _, path, data = max(found, key=lambda x: x[:2])
+    if isinstance(data, dict) and not skills_recorded(data.get("skills")):
+        print(f"warning: the task packet {path.as_posix()!r} does not record in skills which domain skills apply. Each entry reads "
+              "'NAME: loaded' or 'NAME: not loaded: REASON', or one reads 'none: REASON'", file=sys.stderr)
     checks = data.get("verification") if isinstance(data, dict) else None
     if not isinstance(data, dict):
         why = "it is not a readable JSON object of at most 1 MB"
@@ -575,7 +584,8 @@ def packet_check(root, record):
             return
         why = "no stored result for " + "; ".join(repr(" ".join(strings(c))[:120]) for c in bare[:5])
     raise ValueError(f"The task packet {path.as_posix()!r} is behind the work: {why}. Bring its stages, verification and next_action up to date. "
-                     "Each verification entry names its result file as .ai/artifacts/PATH, or reads 'not run: REASON'")
+                     "Each verification entry names its result file as .ai/artifacts/PATH, or starts with 'not run: REASON', "
+                     "for example 'not run: GitHub Actions, the account has no credits'")
 
 
 def user_open(entry):

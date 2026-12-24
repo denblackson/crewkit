@@ -840,7 +840,7 @@ Retry policy for refunds.
         path = (folder or self.root) / ".ai/tasks" / (name + ".json")
         path.parent.mkdir(parents=True, exist_ok=True)
         record = json.loads(self.command("list").stdout)["31"]
-        path.write_text(json.dumps(dict(dict(task_id=name, worktree=record["worktree"], verification=verification), **fields)), encoding="utf-8")
+        path.write_text(json.dumps(dict(dict(task_id=name, worktree=record["worktree"], verification=verification, skills=["none: test"]), **fields)), encoding="utf-8")
         return path
 
     def claimed(self):
@@ -900,6 +900,38 @@ Retry policy for refunds.
             with self.subTest(entry=entry):
                 self.packet([f"unit tests: {log}", entry])
                 self.assertEqual(self.complete().returncode, 0)
+
+    def test_a_skipped_check_starts_with_not_run_and_the_refusal_shows_how(self):
+        log = self.claimed()
+        self.packet([f"unit tests: {log}", "GitHub Actions: not run: no credits"])
+        result = self.complete()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("'GitHub Actions: not run: no credits'", result.stderr)
+        self.assertIn("starts with 'not run: REASON'", result.stderr)
+        example = result.stderr.split("for example '")[1].split("'")[0]
+        self.packet([f"unit tests: {log}", example])
+        self.assertEqual(self.complete().returncode, 0)
+
+    def test_missing_skills_are_noticed_and_never_refused(self):
+        log = self.claimed()
+        for skills in (None, [], "create-feature: loaded", ["create-feature"], ["outbox-pattern: not loaded"], ["outbox-pattern: not loaded: "],
+                       ["none"], ["auth: loaded", 7], [{"auth": "loaded"}], ["auth: maybe"]):
+            with self.subTest(skills=skills):
+                self.packet([f"unit tests: {log}"], skills=skills)
+                result = self.complete()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("does not record in skills", result.stderr)
+                self.assertIn("task-31.json", result.stderr)
+        for skills in (["none: only a typo"], ["create-feature: loaded", "outbox-pattern: not loaded: no event is published"], ["plugin:auth: loaded before design"]):
+            with self.subTest(skills=skills):
+                self.packet([f"unit tests: {log}"], skills=skills)
+                result = self.complete()
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.packet([], skills=[])
+        result = self.complete()                                            # both gaps are named at once
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not record in skills", result.stderr)
+        self.assertIn("verification is empty", result.stderr)
 
     def test_the_packet_is_found_by_worktree_issue_or_name(self):
         log = self.claimed()
