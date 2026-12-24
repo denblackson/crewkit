@@ -192,6 +192,19 @@ def audit(directory, **fields):
         os.fsync(f.fileno())
 
 
+STAGES = ("design", "develop", "test", "review", "merge")
+
+
+def current_chat():
+    """The chat this command runs in, from the variables the apps set, or None. A person can then find who works on a claim."""
+    env = dict(os.environ)
+    for app, key in (("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID")):
+        if re.fullmatch(r"[0-9a-f-]{36}", env.get(key, "")):
+            window = env.get("CLAUDE_CODE_HOST_SESSION_ID", "") if app == "claude" else ""
+            return dict(app=app, id=env[key], **(dict(window=window) if re.fullmatch(r"local_[0-9a-f-]{36}", window) else {}))
+    return None
+
+
 def workspace_root(root):
     # The override is machine-local. Keep the system temporary directory as the portable default.
     code, configured = gitc(root, "config", "--local", "--get", "crewkit.workspace")
@@ -821,6 +834,9 @@ def main():
             p.add_argument("--add-scope", action="append", default=[])
             p.add_argument("--status", choices=("CLAIMED", "IN_PROGRESS", "BLOCKED", "COMPLETED"))
             p.add_argument("--pr")
+            p.add_argument("--stage", choices=STAGES, help="Where the work is now, for the user to follow")
+            p.add_argument("--ask", help="A question only the user can answer, in English. It stays open until --answered")
+            p.add_argument("--answered", action="store_true", help="The user answered the open question")
             p.add_argument("--sync-branch", action="store_true", help="Record the branch Git actually has checked out in the claim's worktree")
         if action == "release":
             p.add_argument("--human-authorized", action="store_true")
@@ -919,6 +935,7 @@ def main():
                     reserved_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
                     branch=branch, worktree=str(wt),
                     scopes=[scope(root, s) for s in scopes], pr=None,
+                    **(dict(chat=chat) if (chat := current_chat()) else {}),
                     **(dict(adopted=True) if existing else dict(project_workspace=project_id(root))))
         else:
             record = records.get(str(args.issue))
@@ -953,6 +970,7 @@ def main():
                         "worktree": record["worktree"], "head": head, "reason": args.reason[:500], "verified": state["registered"],
                         "authorized_by": "flag"}
                 record["agent"] = args.to
+                record.pop("chat", None)        # the new owner's first update records its own
                 record.setdefault("transfers", []).append(dict(at=datetime.datetime.now(datetime.timezone.utc).isoformat(), **{k: fact[k] for k in ("from", "to", "head", "reason", "verified")}))
                 begin = lambda: audit(directory, event="transfer-begin", **fact)
                 finish = lambda: audit(directory, event="transfer-done", **fact)
@@ -1050,6 +1068,19 @@ def main():
                     if not args.pr.isdecimal() or int(args.pr) < 1:
                         raise ValueError("Use the numeric PR reference in this repository")
                     record["pr"] = int(args.pr)
+                moment = now().isoformat()
+                if args.stage and args.stage != record.get("stage"):
+                    record.update(stage=args.stage, stage_at=moment)
+                if args.ask is not None:
+                    question = " ".join(args.ask.split())
+                    if args.answered or not 1 <= len(question) <= 300:
+                        raise ValueError("--ask takes one question of up to 300 characters, without --answered")
+                    record["ask"] = dict(text=question, at=moment)
+                if args.answered:
+                    record.pop("ask", None)
+                chat = current_chat()
+                if chat:
+                    record["chat"] = chat
         rows = list(records.values())
         for i, a in enumerate(rows):
             for b in rows[i + 1:]:
