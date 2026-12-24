@@ -30,7 +30,12 @@ def remember_workspace(p):
     def git(*args):return subprocess.run(['git','-C',str(p),*args],capture_output=True,text=True,encoding='utf-8').stdout
     primary=Path(git('worktree','list','--porcelain','-z').split('\0')[0][9:]).resolve()
     if primary.is_relative_to(projects) or projects.is_relative_to(primary):return   # coord.py refuses such a workspace
-    if not git('config','--get','crewkit.workspace').strip():subprocess.run(['git','-C',str(p),'config','--local','crewkit.workspace',str(projects)],check=True)
+    if git('config','--local','--get','crewkit.workspace').strip():return
+    claims=safe(primary/'.ai/claims/active.json')
+    if claims and json.loads(claims):   # a reservation records its folder, so moving the workspace would strand it
+        print('workspace unchanged while tasks are reserved; run sync after they finish to use',projects)
+        return
+    subprocess.run(['git','-C',str(p),'config','--local','crewkit.workspace',str(projects)],check=True)
 def check(ok,msg):
     if not ok:raise ValueError(msg)
 def safe(p):
@@ -238,6 +243,13 @@ def line_endings(b):
 def installed(p,files):
     """True when every file of the lock is present and differs from it by line endings at most."""
     return all((b:=safe(p/k)) is not None and h in map(sha,line_endings(b)) for k,h in files.items())
+def check_key(k):
+    """A managed path: on the list below and inside the project."""
+    check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
+    check('..' not in Path(k).parts and ':' not in k and '\\' not in k,k)
+CORE={'AGENTS.md','.ai/engineering.md','.ai/scripts/bootstrap.py','.ai/scripts/coord.py'}
+def check_untracked(git):
+    check(not git('ls-files','--','.ai/claims','.ai/tasks','.ai/cache','.ai/artifacts','.claude/settings.local.json','.claude/worktrees'),'machine-local AI files are tracked, untrack them first')
 def check_ignored(p):
     bad=unignored(p,list(LOCAL.values()))
     check(not bad,'configure local git info/exclude (run prepare) so machine-local AI paths stay untracked '+str(bad[:3]))
@@ -260,6 +272,7 @@ def run(a):
     lock=safe(p/LOCK)
     legacy=safe(p/LEGACY_LOCK) if lock is None else None
     if legacy:lock=legacy
+    for k in json.loads(lock)['files'] if lock else ():check_key(k)   # before any path from the lock is read or written
     step=None
     attach=bool(lock) and not receipt.exists()
     behind=False
@@ -289,16 +302,6 @@ def run(a):
         step=advanced(p,lock,safe(receipt),profile,c)
         check(step,'lock differs from external receipt, inspect before sync')
         print('lock is a verified step forward of the receipt:',step)
-    if a.action=='bootstrap' and lock and not legacy and installed(p,json.loads(lock)['files']):
-        # A clone or worktree keeps the revision its branch tracks. Only sync moves it to this framework's revision.
-        check_ignored(p)
-        if not a.dry_run:
-            for k,h in json.loads(lock)['files'].items():
-                b=safe(p/k)
-                if sha(b)!=h:write(p/k,next(v for v in line_endings(b) if sha(v)==h))
-            write(receipt,lock)
-        print('0 changes, kept the tracked configuration; run sync to update it to this framework')
-        return
     expected=old.get('files',{}).copy()
     if a.action=='adopt':
         check(not lock and name==p.name and (c/'inventory.json').exists(),'adoption requires original inventory')
@@ -326,10 +329,21 @@ def run(a):
                 if f.is_file() and f.relative_to(p).as_posix() not in desired:
                     raise ValueError('unmanaged discovery file, merge first '+str(f))
     check_ignored(p)
+    files=old.get('files',{})
+    unlisted=[k for k in desired if k not in expected and k!='.ai/project.json' and (p/k).exists()]
+    if a.action=='bootstrap' and lock and not legacy and CORE<=files.keys() and not unlisted and installed(p,json.loads(lock)['files']):
+        # A clone or worktree keeps the revision its branch tracks. Only sync moves it to this framework's revision.
+        check_untracked(git)
+        endings={k:next(v for v in line_endings(safe(p/k)) if sha(v)==h) for k,h in json.loads(lock)['files'].items() if sha(safe(p/k))!=h}
+        if not a.dry_run:
+            for k,b in endings.items():write(p/k,b)
+            write(vault/'root.txt',str(p).encode())
+            write(receipt,lock)
+        print(len(endings),'changes, kept the tracked configuration; run sync to update it to this framework')
+        return
     changes={}
     for k,b in desired.items():
-        check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
-        check('..' not in Path(k).parts and ':' not in k and '\\' not in k,k)
+        check_key(k)
         before=safe(p/k)
         check(sha(before)==expected.get(k),'local change, merge first '+k)
         if before!=b:
@@ -342,7 +356,7 @@ def run(a):
     if a.dry_run:
         print(encode(changes).decode())
         return
-    check(not git('ls-files','--','.ai/claims','.ai/tasks','.ai/cache','.ai/artifacts','.claude/settings.local.json','.claude/worktrees'),'machine-local AI files are tracked, untrack them first')
+    check_untracked(git)
     backup=vault/datetime.datetime.now().strftime('%Y%m%d-%H%M%S%f')
     backup.mkdir(parents=True)
     write(vault/'root.txt',str(p).encode())

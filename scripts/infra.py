@@ -35,10 +35,15 @@ def meta(text):
 def norm(path):return os.path.normcase(os.path.realpath(str(path)))
 def short(items,n=4):return ', '.join(map(str,list(items)[:n]))+(' ...' if len(items)>n else '')
 
+def behind(lock):
+    """True when the lock records an older revision of this framework, so an update is waiting for sync."""
+    rev=(lock.get('framework') or {}).get('revision');rc,head=git(F,'rev-parse','HEAD')
+    return rc==0 and bool(re.fullmatch('[0-9a-f]{40}',str(rev))) and rev!=head and git(F,'merge-base','--is-ancestor',rev,head)[0]==0
+
 def check_framework(r,lock,stale=None):
     ver=(F/'VERSION').read_text().strip()
     man=jload(F/'manifest.json').get('version')
-    r.add('FW01','framework',PASS if ver==man==lock.get('version') else FAIL,f'VERSION {ver}, manifest {man}, lock {lock.get("version")}','all three equal',f'{ver}/{man}/{lock.get("version")}','Run sync after fixing VERSION or manifest.json in the framework.')
+    r.add('FW01','framework',PASS if ver==man==lock.get('version') else WARN if ver==man and behind(lock) else FAIL,f'VERSION {ver}, manifest {man}, lock {lock.get("version")}','all three equal',f'{ver}/{man}/{lock.get("version")}','Run sync; if VERSION and manifest.json differ, fix the framework first.')
     rc,head=git(F,'rev-parse','HEAD')
     if crewkit.is_temp(F) and not os.environ.get('CREWKIT_ALLOW_TEMP'):r.add('FW06','framework',WARN,'this CrewKit installation is inside the temporary directory','durable installation','temporary','Clone CrewKit to a durable folder such as ~/crewkit/framework and point crewkit.home at it; backups and receipts here can be lost.')
     fw=lock.get('framework',{})
@@ -98,9 +103,10 @@ def check_lock(r,p,lock,desired):
     r.add('LK04','lock',FAIL if unmanaged else PASS,'unmanaged discovery files: '+short(unmanaged) if unmanaged else 'no unmanaged discovery files','only managed files under discovery paths',f'{len(unmanaged)} unmanaged','Move the file into the framework source or delete it, then sync.')
     return stale
 
-def check_skills(r,p,profile,gov,reg):
+def check_skills(r,p,profile,gov,reg,tracked=None):
+    # tracked: the lock's files when an update is waiting. A skill the update adds is reported by LK03 and FW05, not as missing.
     dirs=[{'codex':'.agents/skills','claude':'.claude/skills'}[x] for x in profile['_providers']]
-    required=[d.name for d in (F/'core/skills').iterdir() if d.is_dir()]
+    required=[d.name for d in (F/'core/skills').iterdir() if d.is_dir() and (tracked is None or any(f'{x}/{d.name}/SKILL.md' in tracked for x in dirs))]
     names=required+[n for n in profile.get('skills',[]) if n not in required]
     bad,invalid={},[]
     texts={}
@@ -143,8 +149,8 @@ def check_skills(r,p,profile,gov,reg):
     diff=[k for k in set(trees[0])|set(trees[-1]) if trees[0].get(k)!=trees[-1].get(k)] if len(trees)==2 else []
     if len(trees)==2:r.add('PR01','providers',FAIL if diff else PASS,'skill trees differ: '+short(sorted(diff)) if diff else 'Codex and Claude skill trees are identical','.agents/skills equals .claude/skills',f'{len(diff)} differ','Do not edit either tree. Restore from git and run sync.')
 
-def check_agents(r,p,prov):
-    roles=[x.stem for x in (F/'core/roles').glob('*.md') if x.stem!='first-mate']
+def check_agents(r,p,prov,tracked=None):
+    roles=[x.stem for x in (F/'core/roles').glob('*.md') if x.stem!='first-mate' and (tracked is None or any(k in tracked for k in (f'.codex/agents/{x.stem}.toml',f'.claude/agents/{x.stem}.md')))]
     missing,perm,drift,badfmt=[],[],[],[]
     both=len(prov)==2
     for n in roles:
@@ -382,8 +388,9 @@ def main(p,project,deep,as_json,workflow=None):
     except (OSError,subprocess.CalledProcessError):r.add('RC01','lock',SKIP,'receipt check needs a git checkout','receipt','n/a','')
     reg=jload(F/'skills.lock.json')
     gov=jload(F/'skill-governance.json')
-    check_skills(r,p,profile,gov,reg)
-    check_agents(r,p,prov)
+    tracked=lock.get('files',{}) if behind(lock) else None
+    check_skills(r,p,profile,gov,reg,tracked)
+    check_agents(r,p,prov,tracked)
     check_git(r,p,lock,profile)
     check_graph(r,p)
     check_coordination(r,p,profile,deep)
