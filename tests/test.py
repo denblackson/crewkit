@@ -329,6 +329,11 @@ class Discovery(unittest.TestCase):
         for need in ('00 - First Mate','CHAT_SETUP_GUIDE.md','primary engineering partner','never invoke them by hand','none are created for you'):self.assertIn(need,setup)
         self.assertIn('## 00 - First Mate',guide);self.assertIn('00 - First Mate',start);self.assertIn('never to a temporary or scratch folder',start)
         self.assertIn('Never use a temporary',setup)
+    def test_one_folder_layout_is_documented(self):
+        setup=(F/'SETUP.md').read_text(encoding='utf8');start=(F/'START_HERE.md').read_text(encoding='utf8')
+        for text in (setup,start):self.assertLess(text.index('`~/crewkit/framework`'),text.index('then `~/crewkit`'))
+        for need in ('Keep `projects` beside `framework`, never inside it','An existing `crewkit.workspace` value stays as it is'):self.assertIn(need,setup)
+        self.assertIn('create `~/crewkit/projects`',start)
     def test_delegation_authorization_in_first_mate_prompt(self):
         guide=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8');i=guide.index('## 00 - First Mate');j=guide.index('## 01',i);prompt=guide[i:j]
         for need in ('explicitly request and authorize','explorer, architect, backend, frontend, reviewer and security','Avoid unnecessary delegation','does not expand the approved task scope','provider-level restrictions'):self.assertIn(need,prompt)
