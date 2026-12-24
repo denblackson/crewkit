@@ -501,6 +501,83 @@ def report_problems(text):
     return problems
 
 
+def strings(value):
+    """Every text inside a JSON value, without recursion."""
+    out, todo = [], [value]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, (list, dict)):
+            todo.extend(item.values() if isinstance(item, dict) else item)
+    return out
+
+
+def stored_result(check, roots):
+    """Whether a verification entry names a non-empty file in .ai/artifacts of the checkout or of the claim's worktree."""
+    names = set()
+    for text in strings(check):
+        text = text.replace("\\", "/")
+        names.update(re.findall(r"""\.ai/artifacts/[^\s"'`<>|,;()\[\]{}]+""", text))
+        names.update(re.findall(r"\.ai/artifacts/.+", text))        # a path with spaces that ends the text
+    for name in (n for n in names if len(n) < 1000):
+        name = re.sub(r":\d+$", "", name.rstrip(" \t.:)]}\"'`"))
+        for base in roots:
+            path = Path(os.path.normpath(base / name))
+            try:
+                if path.is_relative_to(base / ".ai/artifacts") and path.is_file() and path.stat().st_size:
+                    return True
+            except (OSError, ValueError):       # not a usable path
+                continue
+    return False
+
+
+def skipped(check):
+    """Whether an entry says 'not run' and why, as text or as the result of an object."""
+    said = [check.get("result"), check.get("status")] if isinstance(check, dict) else [check]
+    return any(isinstance(x, str) and re.match(r"\s*not run\W+\w", x, re.I) for x in said)
+
+
+def packet_check(root, record):
+    """Refuse to call a claim finished while its task packet is behind. The packet changed last is the live one.
+    Packets are untrusted text: bounded, and no path in them is opened outside .ai/artifacts."""
+    def spelled(path):
+        return os.path.normcase(os.path.normpath(path))
+
+    roots, issue, found = [root, Path(record["worktree"])], record["issue"], []
+    for path in {p for base in roots for p in (base / ".ai/tasks").glob("*.json")}:
+        changed = float("inf")              # a matching packet that cannot be read decides, and refuses
+        try:
+            info = path.stat()
+            changed = info.st_mtime_ns
+            data = json.loads(path.read_text(encoding="utf-8-sig")) if info.st_size <= 1_000_000 else None
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, RecursionError):
+            data = None
+        fields = data if isinstance(data, dict) else {}
+        worktree = fields.get("worktree")
+        if (path.stem in (str(issue), f"issue-{issue}", f"task-{issue}") or str(fields.get("issue")).lstrip("#") == str(issue)
+                or isinstance(worktree, str) and worktree and spelled(worktree) == spelled(record["worktree"])):
+            found.append((changed, path, data))
+    if not found:
+        print(f"warning: no task packet for issue #{issue} in .ai/tasks, so its verification was not checked", file=sys.stderr)
+        return
+    _, path, data = max(found, key=lambda x: x[:2])
+    checks = data.get("verification") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        why = "it is not a readable JSON object of at most 1 MB"
+    elif not isinstance(checks, list) or not checks:
+        why = "verification is empty" if not checks else "verification is not a list"
+    else:
+        bare = [c for c in checks if not skipped(c) and not stored_result(c, roots)]
+        if not bare:
+            return
+        why = "no stored result for " + "; ".join(repr(" ".join(strings(c))[:120]) for c in bare[:5])
+    raise ValueError(f"The task packet {path.as_posix()!r} is behind the work: {why}. Bring its stages, verification and next_action up to date. "
+                     "Each verification entry names its result file as .ai/artifacts/PATH, or reads 'not run: REASON'")
+
+
 def user_open(entry):
     """A processed report that needs the user stays open until a user-authorized decision follows the processing."""
     done = entry.get("processed")
@@ -711,6 +788,8 @@ def report_main(args, root, directory, records):
                 return
             rid = f"R-{now().strftime('%Y%m%dT%H%M%S')}-{args.agent}-{args.issue}-{digest[:6]}"
             claim = records.get(str(args.issue)) if args.issue else None
+            if claim and claim["agent"] == args.agent and args.kind == "completion":
+                packet_check(root, claim)
             head = subprocess.run(["git", "rev-parse", "-q", "--verify", "HEAD"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
             branch = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
             entry = dict(id=rid, agent=args.agent, to=args.to, issue=args.issue, kind=args.kind, title=args.title, sha256=digest, created_at=now().isoformat(),
@@ -1044,6 +1123,8 @@ def main():
                         raise ValueError(f"{state['branch']} belongs to another claim")
                     record["branch"] = state["branch"]
                 record["scopes"] = sorted(set(record["scopes"] + [scope(root, s) for s in args.add_scope]))
+                if args.status == "COMPLETED":
+                    packet_check(root, record)
                 if args.status:
                     record["status"] = args.status
                 if args.pr:
