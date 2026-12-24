@@ -37,14 +37,24 @@ The project entry point `.ai/scripts/graph.py` finds the framework through `CREW
 
 ## Local dashboard
 
-`crewkit.py dashboard ROOT` draws the claims and reports of a project as one read-only page: claims by status, reports waiting for a session, decisions waiting for you, and when the registry last changed. A script draws it; no model, server or network is involved. The page holds registry fields only, never the text of a report.
+`crewkit.py dashboard ROOT` draws the tasks of a project as one read-only page. Two views show the same data and a button switches between them: a board with a column per stage, and a route with a line of stages per task. Red marks a task that waits for you, with its question and a link to its chat. The page also lists the open GitHub issues.
 
-The page is `projects/<project>/dashboard.html` in this CrewKit checkout, and `projects/index.html` links all of them. `<project>` is the name and hash that `coord.py` uses for the project's workspaces, so every worktree of a project shares one page. `projects/` is ignored by Git, and nothing is written into the project.
+Start it without a console: `crewkit.py dashboard ROOT --shortcut FOLDER` writes a start file, `<project> dashboard.pyw`, into a folder such as your desktop. On Windows a double click runs the dashboard in the background and opens the page; a second double click only opens the page. Make the file again after CrewKit or the project moves.
 
 - `--open` opens the page in the default browser.
-- `--watch` keeps running and redraws the page when the registry changes. An open page reloads every 15 seconds. Without a running watcher the page says that it is old, one minute after it was drawn. Use one watcher per project and stop it with Ctrl+C.
+- `--watch` keeps running and redraws the page when the registry changes. An open page reloads every 15 seconds, or up to two minutes later while you type or select text. Without a running watcher the page says that it is old, one minute after it was drawn. One watcher runs per project.
+- `--stop` ends the watcher of the project, also one that was started from the start file. It can take half a minute while GitHub answers. Without it the watcher runs until you sign out.
 
-The command exits with 1 when the claims registry is missing, when a registry file is damaged or cannot be read, or when ROOT is not a Git repository. For a registry problem the page says what is wrong.
+What the page shows comes from these places:
+
+- Stage, question and chat: the claim. The owner records them with `coord.py update OWNER N --stage STAGE`, `--ask "QUESTION"` and `--answered`; coord.py notes the chat by itself. A claim without a stage gets one from its status, and the page says so.
+- Name and state of a chat: the local session files of Claude Code and Codex. Their format is not documented and may change; the page then shows the agent's name instead. Only the title is taken from a transcript.
+- Issues: `gh issue list`, every 5 minutes while the watcher runs. When GitHub does not answer, the last list stays and is marked. Everything else works without a network, and no model is involved.
+- Open decisions from reports and reports between agents: `reports.json`, folded at the end of the page. The text of a report is never shown.
+
+The page is `<project>/dashboard.html` in the CrewKit projects folder: the one set as `crewkit.workspace`, or `projects/` in this checkout. Its `index.html` links all boards. `<project>` is the name and hash that `coord.py` uses for the project's workspaces, so every worktree of a project shares one page. Nothing is written into the project.
+
+The command exits with 1 when the claims registry is missing, when a registry file is damaged or cannot be read, or when ROOT is not a Git repository. For a registry problem the page says what is wrong. With `--watch` it keeps running instead.
 
 ## Set up another project
 

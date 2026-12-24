@@ -3,6 +3,7 @@ from html.parser import HTMLParser
 import base64
 import contextlib
 import hashlib
+import html
 import json
 import os
 from pathlib import Path
@@ -37,35 +38,41 @@ def processed(needs_user):
 
 
 class Tags(HTMLParser):
-    """Tag names, attributes and the text of each section of the page."""
+    """Tag names and attributes of the page, and the text of each script element by id."""
     def __init__(self, source):
         super().__init__()
-        self.tags, self.sections, self.inside = [], {}, None
+        self.tags, self.scripts, self.inside = [], {}, None
         self.feed(source)
 
     def handle_starttag(self, tag, attrs):
         self.tags.append((tag, dict(attrs)))
-        if tag == "section":
-            self.inside = dict(attrs)["id"]
+        self.inside = dict(attrs).get("id", "code") if tag == "script" else None
 
     def handle_endtag(self, tag):
-        if tag == "section":
-            self.inside = None
+        self.inside = None
 
     def handle_data(self, data):
         if self.inside:
-            self.sections[self.inside] = self.sections.get(self.inside, "") + data
+            self.scripts[self.inside] = self.scripts.get(self.inside, "") + data
 
 
-class PageTest(unittest.TestCase):
+def shown(source):
+    return json.loads(Tags(source).scripts["data"])
+
+
+class PageFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve() / "home"
         self.root = Path(tmp.name).resolve() / "demo"
         self.claims = self.root / ".ai/claims"
         self.claims.mkdir(parents=True)
+        (self.home / ".claude/sessions").mkdir(parents=True)
         self.target = Path(tmp.name).resolve() / "board" / dashboard.PAGE
-        self.target.parent.mkdir()
+        patch = mock.patch.object(Path, "home", lambda: self.home)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def put(self, claims=None, reports=None):
         for name, data in (("active.json", claims), ("reports.json", reports)):
@@ -73,73 +80,128 @@ class PageTest(unittest.TestCase):
                 raw = data if isinstance(data, bytes) else json.dumps(data).encode()
                 (self.claims / name).write_bytes(raw)
 
-    def draw(self):
-        source, problems = dashboard.page(self.claims)
-        dashboard.write(self.target, source)
-        return self.target.read_text(encoding="utf-8"), problems
-
-    def test_claims_are_grouped_by_status_with_their_fields(self):
+    def github(self):
         (self.root / ".ai/project.json").write_text(json.dumps(dict(repository="owner/repo")))
-        self.put({"1": claim(1, "COMPLETED", pr=41), "2": claim(2, "BLOCKED", scopes=["docs", "src/pay"]), "3": claim(3, "PAUSED")})
-        source, problems = self.draw()
-        text = Tags(source).sections["claims"]
+
+    def draw(self, cache=None):
+        source, problems = dashboard.page(self.claims, cache)
+        dashboard.write(self.target, source)
+        return shown(self.target.read_text(encoding="utf-8")), [p["code"] for p in problems]
+
+
+class PageTest(PageFixture):
+    def test_a_task_shows_its_stage_question_and_links(self):
+        self.github()
+        asked = dict(text="Merge it?", at="2026-12-02T10:00:00+00:00")
+        self.put({"1": claim(1, stage="review", stage_at="2026-12-02T09:00:00+00:00", ask=asked, pr=41)})
+        data, problems = self.draw(dict(items=[], titles={"1": "Closed title"}))
         self.assertEqual(problems, [])
-        self.assertLess(text.index("Blocked (1)"), text.index("Completed (1)"))
-        self.assertLess(text.index("Completed (1)"), text.index("PAUSED (1)"), "an unknown status is still shown")
-        for need in ("#2", "codex-one", "codex/issue-2", "docs", "src/pay", "none yet"):
-            self.assertIn(need, text)
-        self.assertIn('href="https://github.com/owner/repo/pull/41"', source)
-        self.assertIn('datetime="', source)
+        one = data["tasks"][0]
+        self.assertEqual((one["stage"], one["guessed"], one["ask"], one["title"]), (3, False, asked, "Closed title"))
+        self.assertEqual((one["url"], one["prUrl"]), ("https://github.com/owner/repo/issues/1", "https://github.com/owner/repo/pull/41"))
+        self.assertEqual((one["branch"], one["scopes"]), ("codex/issue-1", ["src/orders"]))
+
+    def test_a_claim_without_a_stage_gets_a_marked_guess(self):
+        states = ("CLAIMED", "IN_PROGRESS", "BLOCKED", "COMPLETED", "PAUSED")
+        self.put({str(i): claim(i, s, reserved_at=f"2026-12-0{i}") for i, s in enumerate(states, 1)} | {"9": claim(9, stage="lunch", reserved_at="2026-12-09")})
+        tasks = self.draw()[0]["tasks"]
+        self.assertEqual([t["stage"] for t in tasks], [0, 1, 1, 4, 1, 1])
+        self.assertTrue(all(t["guessed"] for t in tasks))
+        self.assertEqual([t["issue"] for t in tasks if t["blocked"]], [3])
+        self.assertEqual([t["issue"] for t in tasks if t["completed"]], [4])
+
+    def test_the_chat_of_a_task_has_a_name_a_link_and_a_state(self):
+        ident, window = "0f" * 4 + "-0000-4000-8000-" + "a" * 12, "local_" + "0f" * 4 + "-0000-4000-8000-" + "b" * 12
+        self.put({"1": claim(1, chat=dict(app="claude", id=ident, window=window))})
+        chat = lambda: self.draw()[0]["tasks"][0]["chat"]  # noqa: E731
+        self.assertEqual(chat(), dict(name=None, url="claude://claude.ai/epitaxy/" + window, state="closed", since=None))
+        transcript = self.home / ".claude/projects/p" / (ident + ".jsonl")
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text('{"customTitle": "Old"}\n{"customTitle": "Saved name"}\n{"text": "SECRET-TALK"}\n{"customTitle": \n', encoding="utf-8")
+        self.assertEqual(chat()["name"], "Saved name")
+        self.assertNotIn("SECRET-TALK", self.target.read_text(encoding="utf-8"))
+        session = self.home / ".claude/sessions/1.json"
+        for status, state in (("busy", "busy"), ("idle", "idle")):
+            session.write_text(json.dumps(dict(sessionId="other", hostSessionId=window, name="Live name", status=status, statusUpdatedAt=1798140006060)))
+            self.assertEqual((chat()["name"], chat()["state"], chat()["since"][:4]), ("Live name", state, "2026"))
+        for damage in ("[]", "{", json.dumps(dict(hostSessionId=window, statusUpdatedAt="x")), json.dumps(dict(hostSessionId=window, status="busy"))):
+            session.write_text(damage)
+            self.assertEqual(chat()["name"], "Saved name")
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex/session_index.jsonl").write_text(json.dumps(dict(id=[1])) + "\n" + json.dumps(dict(id=ident, thread_name="Codex talk")), encoding="utf-8")
+        self.put({"1": claim(1, chat=dict(app="codex", id=ident))})
+        self.assertEqual(chat(), dict(name="Codex talk", url=None, state=None, since=None))
+        for bad in ("x", dict(id="../../x"), dict(app="claude", id=ident, window="local_x/../y")):
+            self.put({"1": claim(1, chat=bad)})
+            self.assertFalse((chat() or {}).get("url"))
+
+    def test_issues_come_from_the_cache_only_for_a_named_repository(self):
+        cache = dict(at="2026-12-02T10:00:00+00:00", items=[dict(number=5, title="Five", labels=["bug"]), dict(number="x"), 7, dict(number=6, title="Six", labels=None)], titles={"5": "Five", "x": "y"})
+        self.put({"5": claim(5)})
+        self.assertEqual(self.draw(cache)[0]["issues"], dict(off=True, items=None, at=cache["at"], failed=False))
+        self.github()
+        data = self.draw(cache)[0]
+        self.assertEqual(data["issues"]["items"], [dict(number=5, title="Five", labels=["bug"], url="https://github.com/owner/repo/issues/5"),
+                                                    dict(number=6, title="Six", labels=[], url="https://github.com/owner/repo/issues/6")])
+        self.assertEqual(data["tasks"][0]["title"], "Five")
+        self.assertIsNone(self.draw({})[0]["issues"]["items"], "not loaded is not an empty list")
 
     def test_reports_are_sorted_by_whom_they_wait_for(self):
         answered = [dict(at="2026-12-04T10:00:00+00:00", by="first-mate", text="yes", user_authorized=True)]
+        note = [dict(at="2026-12-03T10:00:00+00:00", by="first-mate", text="Plan A or B", user_authorized=False)]
         seen = dict(by="first-mate", at="2026-12-03T09:00:00+00:00")
         self.put({}, {r["id"]: r for r in (
             report("R-new"), report("R-read", read=seen),
-            report("R-owner", read=seen, processed=processed(True)),
+            report("R-owner", read=seen, processed=processed(True), decisions=note),
             report("R-answered", read=seen, processed=processed(True), decisions=answered),
             report("R-done", processed=processed(False), ack=seen),
             report("R-old", superseded_by="R-new"))})
-        source, _ = self.draw()
-        text = Tags(source).sections
-        self.assertIn("R-owner", text["decisions"])
-        self.assertIn("user: choose a plan", text["decisions"])
-        self.assertNotIn("R-answered", text["decisions"])
-        self.assertLess(text["reports"].index("Not read yet (1)"), text["reports"].index("Read, not processed (1)"))
-        self.assertLess(text["reports"].index("not acknowledged by the author (1)"), text["reports"].index("R-answered"))
-        for gone in ("R-owner", "R-done", "R-old"):
-            self.assertNotIn(gone, text["reports"])
+        data, _ = self.draw()
+        self.assertEqual([(r["id"], r["text"]) for r in data["decisions"]], [("R-owner", "user: choose a plan Plan A or B")])
+        self.assertEqual([r["id"] for r in data["reports"]], ["R-new", "R-read"])
 
-    def test_decision_text_and_report_text_stay_out(self):
+    def test_report_text_stays_out(self):
         (self.claims / "reports").mkdir()
         (self.claims / "reports/R-1.md").write_text("BODY-TEXT")
-        self.put({}, {"R-1": report("R-1", decisions=[dict(at="2026-12-03T10:00:00+00:00", by="x", text="DECISION-TEXT", user_authorized=False)])})
-        source, _ = self.draw()
-        self.assertNotIn("BODY-TEXT", source)
-        self.assertNotIn("DECISION-TEXT", source)
+        self.put({}, {"R-1": report("R-1")})
+        self.draw()
+        self.assertNotIn("BODY-TEXT", self.target.read_text(encoding="utf-8"))
 
-    def test_every_registry_value_is_escaped(self):
-        bad = {k: HOSTILE for k in ("issue", "agent", "status", "reserved_at", "branch", "pr")}
-        done = dict(processed(True), route=HOSTILE)
-        fields = dict(agent=HOSTILE, to=HOSTILE, issue=HOSTILE, kind=HOSTILE, title=HOSTILE, created_at=HOSTILE)
-        self.put({HOSTILE: dict(bad, scopes=[HOSTILE])},
-                 {"a": report(HOSTILE, **fields), "b": report(HOSTILE, **fields, processed=done), "c": report(HOSTILE, **fields, processed=processed(False))})
-        source, _ = self.draw()
-        page = Tags(source)
-        self.assertEqual([t for t, _ in page.tags].count("script"), 1)
-        self.assertNotIn("img", [t for t, _ in page.tags])
-        self.assertFalse([a for _, a in page.tags if any(k.startswith("on") or k == "style" for k in a)])
-        self.assertGreaterEqual(source.count("&lt;script&gt;alert(1)"), 20)
+    def test_registry_values_cannot_leave_the_data_block(self):
+        self.github()
+        fields = dict(agent=HOSTILE, to=HOSTILE, issue=HOSTILE, title=HOSTILE, created_at=HOSTILE)
+        bad = {k: HOSTILE for k in ("issue", "agent", "status", "reserved_at", "branch", "pr", "stage", "chat")}
+        self.put({HOSTILE: dict(bad, scopes=[HOSTILE], ask=dict(text=HOSTILE, at=HOSTILE)), "2": dict(bad, scopes=HOSTILE, ask=HOSTILE)},
+                 {"a": report(HOSTILE, **fields), "b": report(HOSTILE, **fields, processed=dict(processed(True), route=HOSTILE))})
+        data, _ = self.draw(dict(items=[dict(number=1, title=HOSTILE, labels=[HOSTILE])], titles={"1": HOSTILE}))
+        source = self.target.read_text(encoding="utf-8")
+        tags = Tags(source).tags
+        self.assertEqual([t for t, _ in tags].count("script"), 3)
+        self.assertNotIn("img", [t for t, _ in tags])
+        self.assertFalse([a for _, a in tags if any(k.startswith("on") or k == "style" for k in a)])
+        self.assertEqual(data["tasks"][0]["ask"]["text"], HOSTILE, "the text itself is kept")
+        links = [t[k] for t in data["tasks"] for k in ("url", "prUrl")] + [i["url"] for i in data["issues"]["items"]]
+        self.assertEqual(links, [None] * 4 + ["https://github.com/owner/repo/issues/1"])
+
+    def test_the_script_adds_text_only(self):
+        for unsafe in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "fetch(", "Function("):
+            self.assertNotIn(unsafe, dashboard.SCRIPT)
+
+    def test_every_text_the_script_uses_exists(self):
+        for key in re.findall(r"say\('(\w+)'[,)]", dashboard.SCRIPT):
+            self.assertIn(key, dashboard.TEXT)
+        for code in ("noClaims", "noReports", "busy", "damaged", "malformed"):
+            self.assertIn("p_" + code, dashboard.TEXT)
 
     def test_odd_text_can_be_written(self):
         self.put(b'{"1": {"issue": 1, "status": "BLOCKED", "agent": "\\ud800 \\u202e \\u0416"}}')
-        source, problems = self.draw()
-        self.assertIn("\u0416", source)
+        data, problems = self.draw()
+        self.assertIn("\u0416", data["tasks"][0]["agent"])
         self.assertEqual(problems, [])
 
     def test_page_loads_nothing_and_its_policy_matches_its_content(self):
         self.put({"1": claim(1)}, {"R": report("R")})
-        source, _ = self.draw()
+        source, _ = dashboard.page(self.claims)
         page = Tags(source)
         policy = next(a["content"] for t, a in page.tags if a.get("http-equiv") == "Content-Security-Policy")
         self.assertIn("default-src 'none'", policy)
@@ -147,40 +209,26 @@ class PageTest(unittest.TestCase):
             body = re.search(f"<{name}>(.*?)</{name}>", source, re.S).group(1)
             self.assertIn(base64.b64encode(hashlib.sha256(body.encode()).digest()).decode(), policy)
             self.assertNotIn("url(", body)
-            self.assertNotIn("import", body)
+            self.assertNotIn("import", body.replace("!important", ""))
         self.assertFalse([t for t, a in page.tags if "src" in a or t in ("link", "iframe", "object", "form")])
 
-    def test_empty_registry(self):
+    def test_empty_and_missing_registry(self):
+        data, problems = self.draw()
+        self.assertEqual((problems, data["known"]["claims"]), (["noClaims"], False), "a missing reports.json is normal before the first report")
         self.put({}, {})
-        source, problems = self.draw()
-        text = Tags(source).sections
-        self.assertEqual(problems, [])
-        self.assertNotIn('role="alert"', source)
-        self.assertIn("No claims", text["claims"])
-        self.assertIn("No decisions are waiting", text["decisions"])
-        self.assertIn("No reports to read", text["reports"])
-
-    def test_missing_registry(self):
-        source, problems = self.draw()
-        self.assertEqual(len(problems), 1, "a missing reports.json is normal before the first report")
-        self.assertIn("no claims registry", problems[0])
-        self.assertIn('role="alert"', source)
-        self.assertNotIn("Nobody has reserved", source)
+        data, problems = self.draw()
+        self.assertEqual((problems, data["known"], data["tasks"]), ([], dict(claims=True, reports=True), []))
 
     def test_damaged_registry_is_an_error_and_never_an_empty_list(self):
         for raw in (b'{"1": ', b"[]", b"\xff\xfe", b"\xef\xbb\xbf{}", b"", b"[" * 200000):
             with self.subTest(raw=raw[:8]):
                 self.put(raw, {"R-1": report("R-1")})
-                source, problems = self.draw()
-                self.assertIn("active.json is damaged", problems[0])
-                self.assertNotIn("Nobody has reserved", source)
-                self.assertIn("<b>?</b>All claims", source)
-                self.assertIn("R-1", Tags(source).sections["reports"], "the other file is still shown")
+                data, problems = self.draw()
+                self.assertEqual((problems, data["known"]["claims"]), (["damaged"], False))
+                self.assertEqual(len(data["reports"]), 1, "the other file is still shown")
                 self.put({"1": claim(1)}, raw)
-                source, problems = self.draw()
-                self.assertIn("reports.json is damaged", problems[0])
-                self.assertNotIn("No decisions are waiting", source)
-                self.assertIn("codex/issue-1", Tags(source).sections["claims"])
+                data, problems = self.draw()
+                self.assertEqual((problems, data["known"]["reports"], len(data["tasks"])), (["damaged"], False, 1))
 
     def test_a_file_that_cannot_be_read_now_is_not_called_damaged(self):
         self.put({"1": claim(1)}, {"R": report("R")})
@@ -201,11 +249,9 @@ class PageTest(unittest.TestCase):
                     calls.clear()
                     refuse.times = 99
                     source, problems = dashboard.page(self.claims)
-                    self.assertIn("active.json cannot be read right now", problems[0])
-                    self.assertNotIn("damaged", source)
-                    self.assertNotIn("Restore", source)
-                    self.assertNotIn("Nobody has reserved", source)
-                    self.assertIn("<b>?</b>All claims", source)
+                    self.assertEqual([p["code"] for p in problems], ["busy"])
+                    self.assertIn("active.json cannot be read right now", dashboard.explain(problems[0]))
+                    self.assertFalse(shown(source)["known"]["claims"])
 
     def test_a_file_missing_for_a_moment_is_not_called_missing(self):
         self.put({"1": claim(1)}, {"R": report("R")})
@@ -219,131 +265,146 @@ class PageTest(unittest.TestCase):
             return real(path, *args, **options)
         with mock.patch.object(Path, "stat", refuse), mock.patch.object(dashboard.time, "sleep"):
             source, problems = dashboard.page(self.claims)
-        self.assertEqual(problems, [])
-        self.assertIn("codex/issue-1", Tags(source).sections["claims"])
+        self.assertEqual((problems, len(shown(source)["tasks"])), ([], 1))
 
     def test_a_lost_report_index_is_not_an_empty_one(self):
         (self.claims / "reports").mkdir()
         (self.claims / "reports/R-1.md").write_text("x")
         self.put({})
-        source, problems = self.draw()
-        self.assertIn("report files but no", problems[0])
-        self.assertNotIn("No decisions are waiting", source)
-
-    def test_a_long_decision_note_is_shown_whole(self):
-        self.put({}, {"R": report("R", processed=dict(processed(True), route="a" * 990 + " or plan B"))})
-        self.assertIn("or plan B", Tags(self.draw()[0]).sections["decisions"])
+        data, problems = self.draw()
+        self.assertEqual((problems, data["known"]["reports"]), (["noReports"], False))
 
     def test_a_deeply_nested_profile_only_costs_the_links(self):
         (self.root / ".ai/project.json").write_text("[" * 200000)
         self.put({"1": claim(1)})
-        source, problems = self.draw()
-        self.assertEqual(problems, [])
-        self.assertNotIn("github.com", source)
+        data, problems = self.draw()
+        self.assertEqual((problems, data["tasks"][0]["url"]), ([], None))
 
     def test_malformed_records_are_counted_and_the_rest_is_shown(self):
         self.put({"1": claim(1), "2": "x", "3": {}}, {"a": report("R-ok"), "b": None, "c": report("R-bad", processed="x"), "d": {}})
-        source, problems = self.draw()
-        self.assertIn("1 record(s) in active.json", problems[0])
-        self.assertIn("2 record(s) in reports.json", problems[1])
-        self.assertIn("not recorded", source)
-        self.assertIn("R-ok", source)
+        source, problems = dashboard.page(self.claims)
+        self.assertEqual([dashboard.explain(p).split(" are ")[0] for p in problems], ["1 record(s) in active.json", "2 record(s) in reports.json"])
+        self.assertEqual(len(shown(source)["tasks"]), 2)
+        self.assertIn("R-ok", [r["id"] for r in shown(source)["reports"]])
 
     def test_failed_write_keeps_the_old_page_and_leaves_no_file(self):
         self.put({})
-        before, _ = self.draw()
+        self.draw()
+        before = self.target.read_bytes()
         self.put({"1": claim(1)})
         with mock.patch.object(dashboard.os, "replace", side_effect=PermissionError("open elsewhere")):
             with self.assertRaises(PermissionError):
                 self.draw()
-        self.assertEqual(self.target.read_text(encoding="utf-8"), before)
+        self.assertEqual(self.target.read_bytes(), before)
         self.assertEqual([p.name for p in self.target.parent.iterdir()], [dashboard.PAGE])
 
-    def test_page_calls_itself_old_unless_the_script_finds_it_fresh(self):
-        self.put({})
-        source, _ = self.draw()
-        old = next(a for t, a in Tags(source).tags if a.get("id") == "old")
-        self.assertNotIn("hidden", old, "without the script the warning stays visible")
+    def test_a_watched_page_is_never_called_old(self):
         self.assertIn("<60000", dashboard.SCRIPT)
-        self.assertIn("setInterval(age,", dashboard.SCRIPT, "the warning must appear while a reload is held")
-        self.assertLess(dashboard.HEARTBEAT + 15 + 5, 60, "a watched page is never called old")
+        self.assertLess(dashboard.HEARTBEAT + 15 + 5, 60)
+        self.assertLess(20 + 1 + 15 + 5, 60, "a slow answer from GitHub (20 s limit) holds the next page up")
+
+
+class IssuesTest(unittest.TestCase):
+    def ask(self, cache, **run):
+        with mock.patch.object(dashboard, "repository", lambda _: "owner/repo"), mock.patch.object(dashboard.subprocess, "run", **run) as called:
+            return dashboard.fetch_issues(Path("."), cache), called
+
+    def test_an_answer_replaces_the_list_and_keeps_old_titles(self):
+        answer = json.dumps([dict(number=2, title="Two", labels=[dict(name="bug", color="x")])])
+        cache, called = self.ask(dict(titles={"1": "One"}, failed=True), return_value=mock.Mock(stdout=answer))
+        self.assertEqual((cache["items"], cache["titles"]), ([dict(number=2, title="Two", labels=["bug"])], {"1": "One", "2": "Two"}))
+        self.assertNotIn("failed", cache)
+        self.assertEqual(called.call_args.args[0][:5], ["gh", "issue", "list", "-R", "owner/repo"])
+
+    def test_no_answer_keeps_the_old_list_and_says_so(self):
+        old = dict(at="then", items=[dict(number=1)], titles={})
+        for run in (dict(side_effect=FileNotFoundError("gh")), dict(side_effect=subprocess.TimeoutExpired("gh", 20)),
+                    dict(side_effect=subprocess.CalledProcessError(4, "gh")), dict(return_value=mock.Mock(stdout="{")), dict(return_value=mock.Mock(stdout='[{"number": 1}]'))):
+            self.assertEqual(self.ask(old, **run)[0], dict(old, failed=True))
+
+    def test_a_project_without_a_repository_asks_nothing(self):
+        with mock.patch.object(dashboard, "repository", lambda _: None), mock.patch.object(dashboard.subprocess, "run") as run:
+            self.assertEqual(dashboard.fetch_issues(Path("."), dict(items=[])), {})
+        run.assert_not_called()
 
 
 class WatchTest(unittest.TestCase):
+    """The loop with a false clock: each round is one second."""
+    def run_watch(self, rounds, step, **patches):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.claims, self.target, clock = Path(tmp.name) / "app/.ai/claims", Path(tmp.name) / "boards/one" / dashboard.PAGE, [100.0]
+        self.claims.mkdir(parents=True)
+        self.target.parent.mkdir(parents=True)
+        self.active = self.claims / "active.json"
+        self.active.write_text("{}")
+
+        def sleep(seconds):
+            if seconds < 1:         # a short retry of one file, not a round of the watcher
+                return
+            clock[0] += 1
+            self.round = int(clock[0]) - 100
+            step(self.round)
+            if self.round >= rounds:
+                (self.target.parent / "watch.stop").touch()
+        self.round = 0
+        fake = mock.Mock(monotonic=lambda: clock[0], sleep=sleep)
+        patches.setdefault("fetch_issues", lambda root, cache: {})
+        with mock.patch.multiple(dashboard, time=fake, **patches), mock.patch.object(sys, "stderr"), mock.patch.object(Path, "home", lambda: Path(tmp.name)):
+            dashboard.watch(self.claims, self.target)
+
     def test_draws_on_change_and_heartbeat_and_survives_errors(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            claims, target, clock, drawn = Path(tmp), Path(tmp) / "board.html", [100.0], []
-            active = claims / "active.json"
-            active.write_text("{}")
-            steps = {2: lambda: active.write_text(json.dumps({"8": claim(8)})), 30: active.unlink}
+        drawn, real = [], dashboard.write
 
-            def sleep(seconds):
-                if seconds < 1:         # a short retry of one file, not a round of the watcher
-                    return
-                clock[0] += 1
-                rounds = int(clock[0]) - 100
-                steps.get(rounds, lambda: None)()
-                if rounds == 32:
-                    raise KeyboardInterrupt
-            real = dashboard.write
-
-            def write(path, content):
-                drawn.append((int(clock[0]) - 100, "issue-8" in content, "no claims registry" in content))
-                if len(drawn) == 2:
+        def write(path, content):
+            if path.name == dashboard.PAGE:
+                drawn.append((self.round, "issue-8" in content, '"code": "noClaims"' in content))
+                if len(drawn) == 3:
                     raise PermissionError("open elsewhere")
-                real(path, content)
-            fake = mock.Mock(monotonic=lambda: clock[0], sleep=sleep)
-            with mock.patch.object(dashboard, "time", fake), mock.patch.object(dashboard, "write", write), \
-                    mock.patch.object(sys, "stderr"):
-                with self.assertRaises(KeyboardInterrupt):
-                    dashboard.watch(claims, target)
-            self.assertEqual([d[0] for d in drawn], [0, 2, 3, 23, 30], "start, change (refused), retry, heartbeat, file gone")
-            self.assertTrue(drawn[2][1])
-            self.assertTrue(drawn[4][2])
+            real(path, content)
 
+        def step(n):
+            if n == 3:
+                self.active.write_text(json.dumps({"8": claim(8)}))
+            if n == 30:
+                self.active.unlink()
+        self.run_watch(32, step, write=write)
+        self.assertEqual([d[0] for d in drawn], [0, 1, 3, 4, 24, 30], "start, issues, change (refused), retry, heartbeat, file gone")
+        self.assertTrue(drawn[3][1])
+        self.assertEqual([d[2] for d in drawn[-2:]], [False, True])
 
-    def test_retries_a_busy_file_after_a_second_and_restores_a_deleted_folder(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            claims, target, rounds = Path(tmp) / "claims", Path(tmp) / "board/board.html", []
-            claims.mkdir()
-            (claims / "active.json").write_text(json.dumps({"8": claim(8)}))
-            results = iter([("busy", ["active.json " + dashboard.BUSY]), ("good", []), ("late", [])])
+    def test_asks_github_every_five_minutes_and_shows_the_answer(self):
+        asked, seen = [], []
 
-            def sleep(seconds):
-                if seconds < 1:         # a short retry of one file, not a round of the watcher
-                    return
-                rounds.append(target.read_text(encoding="utf-8"))
-                if len(rounds) == 2:
-                    shutil.rmtree(target.parent)
-                    (claims / "active.json").write_text("{}")
-                if len(rounds) == 3:
-                    raise KeyboardInterrupt
-            fake = mock.Mock(monotonic=lambda: 100.0, sleep=sleep)
-            with mock.patch.object(dashboard, "time", fake), mock.patch.object(dashboard, "page", lambda _: next(results)):
-                with self.assertRaises(KeyboardInterrupt):
-                    dashboard.watch(claims, target)
-            self.assertEqual(rounds, ["busy", "good", "late"])
+        def fetch(root, cache):
+            asked.append((self.round, root.name))
+            return dict(cache, failed=True)
+        self.run_watch(301, lambda n: seen.append('"failed": true' in self.target.read_text(encoding="utf-8")) if n < 3 else None, fetch_issues=fetch)
+        self.assertEqual(asked, [(0, "app"), (300, "app")])
+        self.assertEqual(seen, [False, True])
+        self.assertEqual(json.loads((self.target.parent / dashboard.ISSUES).read_text()), dict(failed=True))
 
+    def test_an_unexpected_error_never_ends_the_watcher(self):
+        found, real = [], dashboard.page
 
-    def test_writes_the_project_list_again_after_it_was_lost(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            claims, boards, found = Path(tmp) / "claims", Path(tmp) / "projects", []
-            claims.mkdir()
-            (claims / "active.json").write_text("{}")
+        def page(directory, cache):
+            if self.round < 5:
+                raise KeyError("a format nobody expected")
+            return real(directory, cache)
+        self.run_watch(24, lambda n: found.append(self.target.exists()), page=page, traceback=mock.Mock())
+        self.assertEqual((found[5], found[-1]), (False, True), "the next heartbeat draws it")
 
-            def sleep(seconds):
-                if seconds < 1:         # a short retry of one file, not a round of the watcher
-                    return
-                found.append((boards / "index.html").exists())
-                shutil.rmtree(boards)
-                (claims / "active.json").write_text(json.dumps({"8": claim(8)}))
-                if len(found) == 2:
-                    raise KeyboardInterrupt
-            fake = mock.Mock(monotonic=lambda: 100.0, sleep=sleep)
-            with mock.patch.object(dashboard, "time", fake), mock.patch.object(dashboard, "BOARDS", boards):
-                with self.assertRaises(KeyboardInterrupt):
-                    dashboard.watch(claims, boards / "one" / dashboard.PAGE, index=True)
-            self.assertEqual(found, [True, True])
+    def test_retries_a_busy_file_and_restores_a_deleted_folder(self):
+        results, found = iter([("busy", [dict(code="busy")]), ("good", []), ("late", [])]), []
+
+        def step(n):
+            found.append(self.target.read_text(encoding="utf-8"))
+            if n == 2:
+                shutil.rmtree(self.target.parent.parent)
+                self.active.write_text(json.dumps({"8": claim(8)}))
+        self.run_watch(3, step, page=lambda *_: next(results))
+        self.assertEqual(found, ["busy", "good", "late"])
+        self.assertTrue((self.target.parent.parent / "index.html").exists())
 
 
 class CommandTest(unittest.TestCase):
@@ -353,7 +414,7 @@ class CommandTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
         self.home, self.root, self.peer = self.base / "crewkit", self.base / "one/app", self.base / "peer"
-        for name in ("scripts/crewkit.py", "scripts/dashboard.py", "core/templates/coord.py", ".gitignore"):
+        for name in ("scripts/crewkit.py", "scripts/dashboard.py", "core/templates/coord.py", ".gitignore", *(f"scripts/dashboard_ui/{p.name}" for p in dashboard.UI.iterdir())):
             (self.home / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(F / name, self.home / name)
         self.repository(self.root)
@@ -401,6 +462,9 @@ class CommandTest(unittest.TestCase):
         try:
             board = Path(watcher.stdout.readline().strip())
             (self.root / ".ai/claims/active.json").write_text(json.dumps({"6": claim(6)}))
+            again = self.command(self.root, "--watch")
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertIn("already running", again.stdout, "a second start only shows the page")
             deadline = time.monotonic() + 15
             seen = ""
             while "codex/issue-6" not in seen and time.monotonic() < deadline:
@@ -409,9 +473,70 @@ class CommandTest(unittest.TestCase):
                     seen = board.read_text(encoding="utf-8")
             self.assertIn("codex/issue-6", seen)
             self.assertIsNone(watcher.poll())
+            self.assertIn("stops", self.command(self.root, "--stop").stdout)
+            self.command(self.root)
+            self.assertEqual(watcher.wait(15), 0, "drawing once does not take the stop back")
+            self.assertIn("No dashboard is running", self.command(self.root, "--stop").stdout)
+            restarted = subprocess.Popen([sys.executable, self.home / "scripts/crewkit.py", "dashboard", self.root, "--watch"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(3)
+            self.assertIsNone(restarted.poll(), "the old stop file does not end the next watcher")
+            self.command(self.root, "--stop")
+            self.assertEqual(restarted.wait(15), 0)
         finally:
             watcher.kill()
             watcher.communicate()
+
+    def test_a_start_right_after_a_stop_waits_for_the_old_watcher(self):
+        folder = self.home / "projects/one"
+        old = dashboard.only_watcher(folder)
+        self.assertIsNone(dashboard.start_watching(folder), "a running watcher is not waited for")
+        (folder / "watch.stop").touch()
+        waited = []
+        with mock.patch.object(dashboard.time, "sleep", lambda _: waited.append(1) or (len(waited) == 3 and old.close())):
+            new = dashboard.start_watching(folder)
+        self.assertEqual((bool(new), len(waited)), (True, 3))
+        new.close()
+
+    def test_the_board_goes_to_the_configured_projects_folder(self):
+        self.git(self.root, "config", "crewkit.workspace", str(self.base / "all"))
+        board = Path(self.command(self.root).stdout.strip())
+        self.assertEqual((board.parent.parent, board.is_file()), (self.base / "all", True))
+        self.assertFalse((self.home / "projects").exists())
+        self.git(self.root, "config", "crewkit.workspace", str(self.root / "inside"))
+        r = self.command(self.root)
+        self.assertEqual((r.returncode, r.stdout), (1, ""))
+        self.assertIn("workspace", r.stderr)
+
+    def test_the_start_file_runs_the_dashboard_and_reports_a_failure(self):
+        folder = self.base / "desk \u0416"
+        folder.mkdir()
+        made = Path(self.command(self.root, "--shortcut", folder).stdout.strip())
+        self.assertEqual(made, folder / "app dashboard.pyw")
+        source = made.read_text(encoding="utf-8")
+        self.assertIn('"--watch", "--open"]', source)
+        self.assertEqual(self.command(self.root, "--shortcut", folder).returncode, 0, "its own file is replaced")
+        # Without --open the test starts no browser. Without the message box a failure ends in an exit code.
+        made.write_text(source.replace(', "--open"]', "]").replace('if os.name == "nt":\n            import ctypes', 'if False:\n            import ctypes'), encoding="utf-8")
+        started = subprocess.Popen([sys.executable, made], stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 15
+            while not list(self.home.glob("projects/*/dashboard.html")) and time.monotonic() < deadline:
+                time.sleep(0.2)
+            self.assertTrue(list(self.home.glob("projects/*/dashboard.html")))
+        finally:
+            self.assertIn("stops", self.command(self.root, "--stop").stdout)
+            started.communicate(timeout=20)
+        self.assertEqual(started.returncode, 0)
+        shutil.move(self.home / "scripts/crewkit.py", self.home / "gone.py")
+        failed = subprocess.run([sys.executable, made], capture_output=True, text=True)
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("The dashboard did not start", failed.stderr)
+
+    def test_the_start_file_never_replaces_a_foreign_file(self):
+        (self.base / "app dashboard.pyw").write_text("mine")
+        self.assertEqual(self.command(self.root, "--shortcut", self.base).returncode, 1)
+        self.assertEqual((self.base / "app dashboard.pyw").read_text(), "mine")
+        self.assertEqual(self.command(self.root, "--shortcut", self.base / "nowhere").returncode, 1)
 
     def test_missing_and_damaged_registry_and_not_a_repository(self):
         active = self.root / ".ai/claims/active.json"
@@ -435,6 +560,58 @@ class CommandTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
         r = self.command(self.root, env=env)
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+def browser():
+    """A Chromium that can run without a window: the one Playwright keeps, or an installed one."""
+    cache = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".cache")) / "ms-playwright"
+    shells = [p for p in cache.glob("chromium_headless_shell-*/*/*") if p.stem in ("chrome-headless-shell", "headless_shell")]
+    return next(iter(map(str, shells)), None) or next(filter(None, map(shutil.which, ("chrome", "google-chrome", "chromium"))), None)
+
+
+# Runs after the page's own script and leaves its results as the text of the page.
+STEPS = """
+const R={},B=t=>[...document.querySelectorAll('button')].find(b=>b.textContent.startsWith(t)),Q=s=>document.querySelectorAll(s).length,T=s=>document.querySelector(s)?.textContent;
+B('Board').click();
+R.board=[Q('.column'),Q('.need.card'),document.title,T('.question'),T('.need .go'),Q('.backlog .card')];
+R.text=[Q('img'),document.body.textContent.includes('<img')];
+B('Route').click();R.route=[Q('.ask'),Q('.rows details'),Q('.issues li'),Q('.board')];
+B('Bugs').click();R.bugs=Q('.issues li');
+document.getElementById('find').value='#5';document.getElementById('find').oninput();R.found=Q('.issues li');
+held=1;D.drawn='2026-01-01T00:00:00Z';age();R.held=old.hidden;fresh=false;age();R.dead=old.hidden;held=0;age();R.old=old.hidden;
+R.none=span(null);
+D.tasks=[];draw();R.decisions=T('section .soft');D.decisions=[];draw();R.nothing=T('section .soft');D.known.reports=false;draw();R.unknown=T('section .soft');
+B('Board').click();document.querySelector('.list').style.height='20px';document.querySelector('.list').scrollTop=30;document.getElementById('find').focus();
+dispatchEvent(new Event('pagehide'));draw();document.querySelector('.list').style.height='20px';resume();R.place=[document.querySelector('.list').scrollTop,document.activeElement.id];
+document.body.replaceChildren('RESULT'+JSON.stringify(R)+'END');
+"""
+
+
+class BrowserTest(PageFixture):
+    """The page's own script in a real browser."""
+    def test_views_search_and_warnings(self):
+        program = browser()
+        if not program:
+            self.skipTest("no Chromium found")
+        self.github()
+        self.put({"1": claim(1, stage="merge", ask=dict(text="Merge it? <img src=x>", at="2026-12-02T10:00:00+00:00"),
+                             chat=dict(app="claude", id="0" * 36, window="local_" + "0" * 36)), "2": claim(2)},
+                 {"R": report("R", processed=processed(True))})
+        cache = dict(at="2026-12-02T10:00:00+00:00", items=[dict(number=n, title="Issue %d" % n, labels=["bug"] * (n % 2)) for n in (1, 3, 4, 5, 6)])
+        with mock.patch.object(dashboard, "SCRIPT", dashboard.SCRIPT + STEPS):
+            dashboard.write(self.target, dashboard.page(self.claims, cache)[0])
+        dom = subprocess.run([program, "--headless", "--disable-gpu", "--no-sandbox", f"--user-data-dir={self.home / 'browser'}", "--virtual-time-budget=2000",
+                              "--dump-dom", self.target.as_uri()], capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
+        found = re.search("RESULT(.*)END", dom)
+        self.assertTrue(found, dom[-500:])
+        got = json.loads(html.unescape(found.group(1)))
+        self.assertEqual(got["board"], [6, 1, "(1) demo dashboard", "Merge it? <img src=x>", "Answer", 4], "an issue in progress is not listed twice")
+        self.assertEqual(got["text"], [0, True])
+        self.assertEqual((got["route"], got["bugs"], got["found"]), ([1, 2, 5, 0], 3, 1))
+        self.assertEqual((got["held"], got["dead"], got["old"], got["none"]), (True, False, False, "?"))
+        self.assertIn("Open decisions from reports: 1", got["decisions"])
+        self.assertEqual((got["nothing"], got["unknown"]), ("Nothing is waiting for you.", "Not available, see the error above."))
+        self.assertEqual(got["place"], [30, "find"])
 
 
 class IndependenceTest(unittest.TestCase):
