@@ -8,7 +8,7 @@ Chats share context through AGENTS.md, .ai/project.json, .ai/WORKFLOW.md, .ai/ta
 
 The `00 - First Mate` prompt contains an explicit request to invoke specialized agents automatically. Some providers only let an AI start agents when the user has asked for it, and project instructions alone may not count as that request, so the request has to be in the prompt you paste.
 
-- The authorization lasts for that session only. A new independent session may need the First Mate prompt again.
+- The authorization lasts for that session only, and for each task chat that First Mate starts from it, for that task. A new independent session may need the First Mate prompt again.
 - It lets First Mate delegate when complexity, risk, independence or efficiency justify it. Simple tasks stay lightweight, and agents are never started just to show that delegation works.
 - It does not widen the approved scope and does not authorize destructive operations, decisions that need your approval, dependency installation, publication, deployment or merging.
 - Substantive changes still need an independent review by the reviewer agent. A self-review is not an independent review.

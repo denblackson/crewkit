@@ -676,7 +676,7 @@ class ToolInventory(unittest.TestCase):
         self.assertFalse([k for k in env if k.startswith('CREWKIT_')])
 
 class TaskChats(unittest.TestCase):
-    """One chat per larger task: the rules reach a project and stay consistent (static; no provider session runs here)."""
+    """One chat per larger task: the rules reach a generated project (static wording only; no provider session runs here)."""
     def test_rules_reach_a_generated_project(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
@@ -686,7 +686,8 @@ class TaskChats(unittest.TestCase):
         rules=flow.split('# Task chats\n')[1].split('\n# ')[0]
         for need in ('start no other task chat','never adds a permission that the user did not give','reserves with its own slug','runs the required reviews',
                      'use_worktree false','is not a completion','at most ten lines','automatic cleanup from the primary checkout','Archive, do not delete',
-                     'resumes the claim with the same owner','Do not suggest it in the middle of a task','If no chat can be started'):self.assertIn(need,rules)
+                     'resumes the claim with the same owner','Do not suggest it in the middle of a task','If no chat can be started',
+                     'apply to Multi AI. In Single AI','First Mate changes no files until it has ended','only where they were said about this task','the one completion notice','no agent or command running','refuses every ignored file'):self.assertIn(need,rules)
         self.assertIn('the delegate reads it whole',routing);self.assertIn('a decision or finding depends on it',routing)
     def test_prompt_asks_for_task_chats_within_the_authorization(self):
         prompt=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8').split('## 00 - First Mate')[1].split('### One chat per task')[0]
