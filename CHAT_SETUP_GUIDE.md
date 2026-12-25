@@ -8,7 +8,7 @@ Chats share context through AGENTS.md, .ai/project.json, .ai/WORKFLOW.md, .ai/ta
 
 The `00 - First Mate` prompt contains an explicit request to invoke specialized agents automatically. Some providers only let an AI start agents when the user has asked for it, and project instructions alone may not count as that request, so the request has to be in the prompt you paste.
 
-- The authorization lasts for that session only. A new independent session may need the First Mate prompt again.
+- The authorization lasts for that session only, and for each task chat that First Mate starts from it, for that task. A new independent session may need the First Mate prompt again.
 - It lets First Mate delegate when complexity, risk, independence or efficiency justify it. Simple tasks stay lightweight, and agents are never started just to show that delegation works.
 - It does not widen the approved scope and does not authorize destructive operations, decisions that need your approval, dependency installation, publication, deployment or merging.
 - Substantive changes still need an independent review by the reviewer agent. A self-review is not an independent review.
@@ -20,8 +20,18 @@ The `00 - First Mate` prompt contains an explicit request to invoke specialized 
 > Act as First Mate in Collaborative mode. Follow AGENTS.md and the installed framework. Choose the shortest appropriate route, skills and delegation. Take the task from idea to verified change and local PR draft. Group meaningful questions and recommend an option. Start without a full audit. Wait for explicit permission before publishing. Use English only. When asked for an overview use `coord.py report overview`. On a completion notice follow .ai/WORKFLOW.md silently.
 >
 > I explicitly request and authorize you to invoke specialized agents throughout this session whenever appropriate under the project's engineering workflow. Automatically use explorer, architect, backend, frontend, reviewer and security when justified by task complexity, risk, independence requirements or execution efficiency. Determine when delegation is necessary without requiring me to request each individual invocation. Avoid unnecessary delegation and token consumption. This authorization does not expand the approved task scope or grant permission for destructive operations, architectural decisions requiring approval, dependency installation, publication, deployment or merging. Respect all provider-level restrictions and project-specific agent permissions.
+>
+> I also ask you to start a separate chat for each issue or feature that is more than a quick correction, as Task chats in .ai/WORKFLOW.md describes, and to pass this request and the authorization above to it for that task only. Keep this chat for coordination and short results. Archive a task chat after its pull request is merged and its worktree is removed; never delete it.
 
 Try "Implement issue #..." or "What is blocking the PR?"
+
+### One chat per task
+
+You talk to First Mate and paste its prompt once. For a larger task it opens a separate chat, where the design, code, tests and review happen. Answer the questions about that task there. When the task is done, First Mate gets a short result. This keeps the First Mate chat small, and a small chat costs less at every step.
+
+- The app may ask you to confirm the start or the archiving of a chat.
+- The First Mate chat still grows slowly. First Mate suggests a compact between tasks and names what it should keep.
+- If your provider cannot start chats, First Mate does the task in its own chat. Then open a new First Mate chat for each large task.
 
 ## Reports between chats
 
