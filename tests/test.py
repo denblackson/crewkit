@@ -675,6 +675,24 @@ class ToolInventory(unittest.TestCase):
         env=tools.clean_env()
         self.assertFalse([k for k in env if k.startswith('CREWKIT_')])
 
+class TaskChats(unittest.TestCase):
+    """One chat per larger task: the rules reach a project and stay consistent (static; no provider session runs here)."""
+    def test_rules_reach_a_generated_project(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
+            for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,str(p)],check=True,capture_output=True)
+            agents,flow,routing=[(p/f).read_text(encoding='utf8') for f in ('AGENTS.md','.ai/WORKFLOW.md','.ai/policies/routing.md')]
+        self.assertIn('Task chats in .ai/WORKFLOW.md',agents);self.assertIn('Never spawn yourself as a subagent',agents)
+        rules=flow.split('# Task chats\n')[1].split('\n# ')[0]
+        for need in ('start no other task chat','never adds a permission that the user did not give','reserves with its own slug','runs the required reviews',
+                     'use_worktree false','is not a completion','at most ten lines','automatic cleanup from the primary checkout','Archive, do not delete',
+                     'resumes the claim with the same owner','Do not suggest it in the middle of a task','If no chat can be started'):self.assertIn(need,rules)
+        self.assertIn('the delegate reads it whole',routing);self.assertIn('a decision or finding depends on it',routing)
+    def test_prompt_asks_for_task_chats_within_the_authorization(self):
+        prompt=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8').split('## 00 - First Mate')[1].split('### One chat per task')[0]
+        quoted='\n'.join(l for l in prompt.splitlines() if l.startswith('>'))
+        for need in ('start a separate chat for each issue or feature','for that task only','never delete it','does not expand the approved task scope'):self.assertIn(need,quoted)
+
 class ReportsPolicy(unittest.TestCase):
     """Cross-session reports: rules, procedure and chat prompts (static; the lifecycle itself is tested in test_coord.py)."""
     def test_wording(self):
