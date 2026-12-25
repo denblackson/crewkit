@@ -76,6 +76,14 @@ The update command syncs reviewed local sources. Before upgrading a dependency, 
 
 A project that needs its own skills, role notes or engineering notes keeps them in its repository under `.ai/project/`: `engineering.md`, `skills/<name>/SKILL.md` (listed in the profile's `skills`) and `roles/<role>.md` (appended to that role). Sync renders them into `.ai/engineering.md`, the skill directories and the agent files, and the lock hashes the result. Sync never rewrites `.ai/project.json` or `.ai/project/`. These files are project sources, tracked by the project; the generated copies stay managed by the lock. CrewKit itself contains no project data.
 
+### Table of task types and skills
+
+A project with its own skills can put a short table of task types and matching skills in `.ai/project/engineering.md`. Agents load the skills of the matching rows and record them in the task packet. Start the table with the line "Skip this table for Quick corrections", because Quick work reads the project guidance but not the routing policy. Keep it short, because every task that reads the guidance reads the table too.
+
+## One chat per task
+
+First Mate stays in one small coordinating chat and starts a separate chat for each larger task when you authorized it and the provider can start chats. The task chat does the design, code, tests and review, asks its own questions and returns a short result. The rules are in the Task chats section of `.ai/WORKFLOW.md`, the prompt is in [the chat setup guide](CHAT_SETUP_GUIDE.md). These are instructions, not enforcement, and no token saving has been measured yet.
+
 ## Doctor
 
 
