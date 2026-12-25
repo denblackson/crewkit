@@ -694,6 +694,24 @@ class TaskChats(unittest.TestCase):
         quoted='\n'.join(l for l in prompt.splitlines() if l.startswith('>'))
         for need in ('start a separate chat for each issue or feature','for that task only','never delete it','does not expand the approved task scope'):self.assertIn(need,quoted)
 
+class SkillTableAndReviewOrder(unittest.TestCase):
+    """The wording reaches a generated project and both provider adapters (static; no provider session runs here)."""
+    def test_rules_reach_policies_and_agents(self):
+        table='| Publish an event | `outbox-pattern` |'
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
+            subprocess.run([sys.executable,A,'prepare',str(p)],check=True,capture_output=True)
+            (p/'.ai/project').mkdir(parents=True,exist_ok=True);(p/'.ai/project/engineering.md').write_text('| Task | Skills |\n|---|---|\n'+table+'\n',encoding='utf8')
+            subprocess.run([sys.executable,A,'bootstrap',str(p)],check=True,capture_output=True)
+            read=lambda f:(p/f).read_text(encoding='utf8')
+            self.assertIn(table,read('.ai/engineering.md'))
+            routing,delivery=read('.ai/policies/routing.md'),read('.ai/policies/delivery.md')
+            for need in ('take the skills of the matching rows','never load the whole table','Quick work does not use it','reads their SKILL.md files'):self.assertIn(need,routing)
+            for need in ('do not argue that the change is right','claims to check, not as evidence'):self.assertIn(need,delivery)
+            parts=[delivery.index(x) for x in ('Order it: acceptance criteria','then the diff','then verification results',"last the author's explanation")];self.assertEqual(parts,sorted(parts))
+            for role in ('reviewer','security'):
+                for f in (f'.claude/agents/{role}.md',f'.codex/agents/{role}.toml'):self.assertIn("before you read the author's explanation",read(f),f)
+
 class ReportsPolicy(unittest.TestCase):
     """Cross-session reports: rules, procedure and chat prompts (static; the lifecycle itself is tested in test_coord.py)."""
     def test_wording(self):
