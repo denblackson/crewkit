@@ -706,7 +706,7 @@ class SkillTableAndReviewOrder(unittest.TestCase):
             read=lambda f:(p/f).read_text(encoding='utf8')
             self.assertIn(table,read('.ai/engineering.md'))
             routing,delivery=read('.ai/policies/routing.md'),read('.ai/policies/delivery.md')
-            for need in ('take the skills of the matching rows','never load the whole table','Quick work does not use it','reads their SKILL.md files'):self.assertIn(need,routing)
+            for need in ('take the skills of the matching rows','never load the whole table','Quick work does not use it','which counts as loaded. Before design or edits, list every'):self.assertIn(need,routing)
             for need in ('do not argue that the change is right','claims to check, not as evidence'):self.assertIn(need,delivery)
             parts=[delivery.index(x) for x in ('Order it: acceptance criteria','then the diff','then verification results',"last the author's explanation")];self.assertEqual(parts,sorted(parts))
             for role in ('reviewer','security'):
