@@ -78,7 +78,12 @@ def render(c,profile):
                 b=safe(p).replace(b'../../../.claude/CLAUDE.md',b'../../../.ai/engineering.md')
                 add(base+'/'+p.relative_to(d).as_posix(),b)
     frag=read(T/('AGENTS.multi.md' if profile.get('execution')=='multi' else 'AGENTS.single.md')).strip()
-    add('AGENTS.md',read(T/'AGENTS.md').replace('@@EXECUTION@@',frag)+'\n'+read(F/'core/roles/first-mate.md')+'\nUse applicable .ai/profiles files. The framework checkout is machine-local: set CREWKIT_HOME, or git config crewkit.home, to its path.\n')
+    model_routing = ''
+    if profile.get('automatic_model_routing') is True:
+        model_routing = ('\nThe owner enabled automatic model routing for this project. Apply Automatic model '
+                         'routing in .ai/policies/routing.md before launching a fresh Task chat or assigning a '
+                         'necessary native subagent. Preserve explicit overrides and all existing gates.\n')
+    add('AGENTS.md',read(T/'AGENTS.md').replace('@@EXECUTION@@',frag)+'\n'+read(F/'core/roles/first-mate.md')+'\nUse applicable .ai/profiles files. The framework checkout is machine-local: set CREWKIT_HOME, or git config crewkit.home, to its path.\n'+model_routing)
     if 'claude' in prov:
         add('CLAUDE.md',read(F/'adapters/claude/CLAUDE.md'))
         add('.claude/CLAUDE.md','Follow root AGENTS.md and .ai/engineering.md.\n')

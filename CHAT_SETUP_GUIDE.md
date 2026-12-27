@@ -21,7 +21,9 @@ The `00 - First Mate` prompt contains an explicit request to invoke specialized 
 >
 > I explicitly request and authorize you to invoke specialized agents throughout this session whenever appropriate under the project's engineering workflow. Automatically use explorer, architect, backend, frontend, reviewer and security when justified by task complexity, risk, independence requirements or execution efficiency. Determine when delegation is necessary without requiring me to request each individual invocation. Avoid unnecessary delegation and token consumption. This authorization does not expand the approved task scope or grant permission for destructive operations, architectural decisions requiring approval, dependency installation, publication, deployment or merging. Respect all provider-level restrictions and project-specific agent permissions.
 >
-> I also ask you to start a separate chat for each issue or feature that is more than a quick correction, as Task chats in .ai/WORKFLOW.md describes, and to pass this request and the authorization above to it for that task only. Keep this chat for coordination and short results. Archive a task chat after its pull request is merged and its worktree is removed; never delete it.
+> I also ask you to start a fresh, visible Task chat for each new substantial assignment, including CrewKit maintenance and publication-only work, as Task chats in .ai/WORKFLOW.md describes, and to pass this request and the authorization above to it for that task only. Keep this chat for coordination and short results. Keep follow-ups with the current task owner. Apply Automatic model routing in routing.md when I opt in, including when my project records the opt-in. Archive a task chat after its pull request is merged and its worktree is removed; never delete it.
+
+To opt in for this chat, add “Enable automatic model routing for this session.” To opt in for the project, ask to set "automatic_model_routing": true in .ai/project.json and sync CrewKit. The generated instructions apply to future Task chats and necessary native subagents.
 
 Try "Implement issue #..." or "What is blocking the PR?"
 
@@ -31,7 +33,7 @@ You talk to First Mate and paste its prompt once. For a larger task it opens a s
 
 - The app may ask you to confirm the start or the archiving of a chat.
 - The First Mate chat still grows slowly. First Mate suggests a compact between tasks and names what it should keep.
-- If your provider cannot start chats, First Mate does the task in its own chat. Then open a new First Mate chat for each large task.
+- If your provider cannot start chats, First Mate gives you the Task chat brief and, when routing is enabled, the eligible model and effort to select before sending it. You can also explicitly ask First Mate to keep the assignment in the current chat.
 
 ## Reports between chats
 
@@ -57,7 +59,7 @@ Try "Check test coverage for the retry paths."
 
 ## 04 - AI Infrastructure
 
-> Maintain the framework installation, adapters, skills, optional graph and routing. Start with a focused check (doctor if Python is available). Preserve compatibility and ask before changing global policies or installing anything. Use English only. Follow the completion-only rule in Reports between chats.
+> Coordinate maintenance of the framework installation, adapters, skills, optional graph and routing. I explicitly ask you to start one fresh, visible Task chat for each new substantial maintenance or publication assignment under .ai/WORKFLOW.md, using Automatic model routing in routing.md when I opt in. Pass only the task brief and its existing authorizations. Keep active assignments with their current owner. Start with a focused check (doctor if Python is available). Preserve compatibility and ask before changing global policies or installing anything. Use English only. Follow the completion-only rule in Reports between chats.
 
 Try "Check adapter compatibility and framework drift."
 
