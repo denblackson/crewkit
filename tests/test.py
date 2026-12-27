@@ -479,6 +479,63 @@ class ToolInventory(unittest.TestCase):
         sys.path.insert(0,str(F/'scripts'))
         global tools,infra,crewkit
         import tools,infra,crewkit
+    def test_benchmark_gate_and_tool_locks(self):
+        from unittest import mock
+        import contextlib, io
+        from types import SimpleNamespace
+        inv = {key: dict(reached=3) for key in tools.REG['tools']}
+        self.assertEqual(tools.benchmark_gaps(inv, False), [])
+        self.assertEqual(tools.benchmark_gaps(inv, True), ['graphify', 'playwright-cli'])
+        for key in ('graphify', 'playwright-cli'):
+            inv[key]['reached'] = 4
+        self.assertEqual(tools.benchmark_gaps(inv, True), [])
+        inv['graphify']['reached'] = 1
+        args = SimpleNamespace(prepare=None, workflow='benchmark', deep=True, json=True)
+        with mock.patch.object(tools, 'inventory', return_value=inv), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(tools.main(None, args), 1)
+            self.assertEqual(json.loads(out.getvalue())['blocking_tools'], ['graphify'])
+        self.assertEqual(infra.readiness(self.report('benchmark').rows), 'BLOCKED')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            lock = 'requirements.graphify.lock'
+            with mock.patch.object(crewkit.os, 'environ', dict(os.environ, CREWKIT_TOOLS_HOME='relative')):
+                self.assertEqual(list(crewkit.tool_roots(lock)), [F])
+            with mock.patch.object(crewkit.os, 'environ', dict(os.environ, CREWKIT_TOOLS_HOME=str(root))):
+                (root/lock).write_bytes(b'wrong')
+                self.assertEqual(list(crewkit.tool_roots(lock)), [F])
+                (root/lock).write_bytes((F/lock).read_bytes())
+                self.assertEqual(list(crewkit.tool_roots(lock)), [F, root])
+    def test_benchmark_plugin_conflict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'.codex').mkdir()
+            cfg = root/'.codex/config.toml'
+            gov = {'conflicting_plugins': {'ponytail@ponytail': 'overlap'}}
+            for enabled, workflow, expected in [('true',None,'WARN'),('true','benchmark','FAIL'),('false','benchmark','PASS')]:
+                cfg.write_text('[plugins."ponytail@ponytail"]\nenabled = '+enabled,encoding='utf8')
+                report = infra.Report()
+                from unittest import mock
+                with mock.patch.object(os, 'environ', dict(os.environ, CREWKIT_DOCTOR_HOME=str(root/'user'))):
+                    infra.check_plugins(report, root, gov, root/'user', workflow)
+                self.assertEqual(report.rows[0]['status'],expected)
+    def test_custom_plugin_homes_and_unreadable_settings(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = dict(os.environ, CLAUDE_CONFIG_DIR=tmp, CODEX_HOME=tmp, CREWKIT_DOCTOR_HOME='')
+            gov = {'conflicting_plugins': {'ponytail@ponytail': 'overlap'}}
+            with mock.patch.object(os, 'environ', env):
+                for name, body in [('settings.json', '{'), ('config.toml', '['),
+                                   ('settings.json','{"enabledPlugins":{"ponytail@ponytail":true}}'),
+                                   ('config.toml','[plugins."ponytail@ponytail"]\nenabled=true')]:
+                    cfg = root/name
+                    cfg.write_text(body, encoding='utf8')
+                    for workflow, status in [(None, 'WARN'), ('benchmark', 'FAIL')]:
+                        report = infra.Report()
+                        infra.check_plugins(report, root/'project', gov, root/'user', workflow)
+                        self.assertEqual(report.rows[0]['status'], status)
+                    cfg.unlink()
+
     def test_registry_is_consistent(self):
         reg=tools.REG
         self.assertEqual(reg['levels'],['configured','installed','discoverable','executable','functional'])
@@ -605,7 +662,8 @@ class ToolInventory(unittest.TestCase):
                 z.writestr('ckdemo.py','x=1\n');z.writestr('ckdemo-1.0.dist-info/METADATA','Metadata-Version: 2.1\nName: ckdemo\nVersion: 1.0\n')
                 z.writestr('ckdemo-1.0.dist-info/WHEEL','Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n');z.writestr('ckdemo-1.0.dist-info/RECORD','')
             env={'PIP_NO_INDEX':'1','PIP_FIND_LINKS':d.as_uri(),'PIP_CONFIG_FILE':os.devnull}
-            with mock.patch.object(tools,'F',d),mock.patch.dict(os.environ,env):
+            env = dict(os.environ, **env, CREWKIT_TOOLS_HOME='')
+            with mock.patch.object(tools,'F',d), mock.patch.object(crewkit,'F',d), mock.patch.object(os,'environ',env):
                 def attempt(line):
                     (d/'requirements.test.lock').write_text(line+'\n')
                     for c in tools.prepare_plan('pyyaml'):
@@ -660,7 +718,7 @@ class ToolInventory(unittest.TestCase):
             old=os.getcwd();os.chdir(d)
             try:
                 from unittest import mock
-                with mock.patch.dict(os.environ,{'PATH':os.pathsep.join([str(d),'.'])}):
+                with mock.patch.object(os,'environ',dict(os.environ,PATH=os.pathsep.join([str(d),'.']))):
                     self.assertIsNone(tools.exe('gh'),'cwd and relative PATH entries are ignored')
             finally:os.chdir(old)
     def test_stderr_warnings_do_not_break_entry_point_discovery(self):
@@ -668,9 +726,13 @@ class ToolInventory(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t);(p/'.ai/scripts').mkdir(parents=True);(p/'.ai/scripts/graph.py').write_bytes((F/'core/templates/graph.py').read_bytes())
             warn="warning: unable to access 'C:\\Users\\x/.config/git/ignore': Permission denied"      # seen in the Codex sandbox
-            with mock.patch.object(crewkit,'find_graphify',return_value=Path(sys.executable)),mock.patch.object(tools,'run_split',return_value=(0,'{"status":"fresh"}',warn)):
+            with mock.patch.object(crewkit,'find_graphify',return_value=Path(sys.executable)),mock.patch.object(tools,'run_split',return_value=(0,json.dumps(dict(status='fresh',available=True,graphify=sys.executable)),warn)):
                 pr=tools.Probe('graphify',p,False);tools.probe_graphify(pr)
             self.assertIn('discoverable: yes',' '.join(pr.notes));self.assertEqual(pr.level,'executable')
+            with mock.patch.object(crewkit,'find_graphify',return_value=Path(sys.executable)), mock.patch.object(tools,'run_split',return_value=(1,'{"status":"unavailable","available":false}',warn)):
+                pr=tools.Probe('graphify',p,False)
+                tools.probe_graphify(pr)
+                self.assertEqual(pr.level,'installed')
     def test_entry_point_discovery_ignores_inherited_variables(self):
         env=tools.clean_env()
         self.assertFalse([k for k in env if k.startswith('CREWKIT_')])
@@ -686,9 +748,36 @@ class TaskChats(unittest.TestCase):
         rules=flow.split('# Task chats\n')[1].split('\n# ')[0]
         for need in ('start no other task chat','never adds a permission that the user did not give','reserves with its own slug','runs the required reviews',
                      'use_worktree false','is not a completion','at most ten lines','automatic cleanup from the primary checkout','Archive, do not delete',
-                     'resumes the claim with the same owner','Do not suggest it in the middle of a task','If no chat can be started',
+                     'resumes the claim with the same owner','Keep the coordinating chat intact during active work','If no chat can be started',
                      'apply to Multi AI. In Single AI','First Mate changes no files until it has ended','only where they were said about this task','the one completion notice','task and report ID with location','If the notice was sent before the merge','no agent or command running','refuses every ignored file'):self.assertIn(need,rules)
-        self.assertIn('the delegate reads it whole',routing);self.assertIn('a decision or finding depends on it',routing)
+        for rule in ('affected definitions, contracts, callers and tests','Expand to whole files','Recover truncated guidance','No hosted index','No duplicate scans, agents for routine commands','mandatory full reads','Keep required review diffs complete'):
+            self.assertIn(rule,routing)
+    def test_execution_and_recovery_reach_both_providers(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t)/'p'
+            subprocess.run(['git','init','-q',str(p)],check=True)
+            for action in ('prepare','bootstrap'):
+                subprocess.run([sys.executable,A,action,str(p)],check=True,capture_output=True)
+            read=lambda f:(p/f).read_text(encoding='utf8')
+            self.assertEqual(read('CLAUDE.md').strip(),'@AGENTS.md')
+            self.assertIn('.ai/policies/routing.md',read('AGENTS.md'))
+            for name in ('policies/routing.md','WORKFLOW.md','packet.json'):
+                canonical=F/'core'/('' if name.startswith('policies/') else 'templates')/name
+                self.assertEqual(read('.ai/'+name).strip(),canonical.read_text(encoding='utf8').strip())
+            recovery=json.loads(read('.ai/packet.json'))['recovery']
+            self.assertEqual(json.loads(read('.ai/packet.json'))['skill_evidence'], [])
+            self.assertIsNone(json.loads(read('.ai/packet.json'))['compact_notes'])
+            self.assertIn('checkpoint OWNER TASK',read('.ai/WORKFLOW.md'))
+            self.assertIn('Efficiency changes',read('.ai/policies/delivery.md'))
+            for rule in ('Quality before efficiency','Match each role','debugging rule','returned content','skill_evidence','Always-on Ponytail'):
+                self.assertIn(rule, read('.ai/policies/routing.md'))
+            for rule in ('CREWKIT_TOOLS_HOME','--workflow benchmark --deep','each review verdict immediately','unknown exits'):
+                self.assertIn(rule, read('.ai/WORKFLOW.md'))
+            self.assertEqual(recovery,dict(session_id=None,model=None,effort=None,head=None,local_changes=None,pending_operations=[]))
+            for rule in ('existing handle','Reattach or reconcile effects','Truncated output never proves success','including local edits','Rerun on uncertainty','all required final gates','no delegation permission'):
+                self.assertIn(rule,read('.ai/policies/routing.md'))
+            for rule in ('no outstanding operations or agents','After interruption, handoff or compaction','before edits or any gated action','Stop on unresolved ownership, authority or pending effects','A packet never grants permission','first unmet gate','Older packets','Keep interrupted benchmark segments separate'):
+                self.assertIn(rule,read('.ai/WORKFLOW.md'))
     def test_prompt_asks_for_task_chats_within_the_authorization(self):
         prompt=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8').split('## 00 - First Mate')[1].split('### One chat per task')[0]
         quoted='\n'.join(l for l in prompt.splitlines() if l.startswith('>'))

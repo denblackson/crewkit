@@ -145,10 +145,26 @@ def which_outside_cwd(name):
             c=Path(d)/(name+e)
             if c.is_file() and os.access(c,os.X_OK):return str(c)
     return None
+def tool_roots(*locks):
+    """Only the operator can opt into a shared tool installation."""
+    yield F
+    configured = os.environ.get('CREWKIT_TOOLS_HOME')
+    if not configured or not Path(configured).is_absolute():
+        return
+    try:
+        root = Path(configured).resolve(strict=True)
+        if root != F and all((root / lock).read_bytes() == (F / lock).read_bytes() for lock in locks):
+            yield root
+    except (OSError, RuntimeError):
+        return
+
 def find_graphify():
     """Optional tool: CREWKIT_GRAPHIFY, then git config crewkit.graphify, then PATH, then the framework venv."""
     cfg=os.environ.get('CREWKIT_GRAPHIFY') or subprocess.run(['git','config','--get','crewkit.graphify'],capture_output=True,text=True).stdout.strip()
-    for c in [cfg,which_outside_cwd('graphify'),str(F/'.venv/Scripts/graphify.exe'),str(F/'.venv/bin/graphify')]:
+    candidates = [cfg, which_outside_cwd('graphify')]
+    for root in tool_roots('requirements.graphify.lock'):
+        candidates.extend([root/'.venv/Scripts/graphify.exe', root/'.venv/bin/graphify'])
+    for c in candidates:
         if c and Path(c).is_absolute() and Path(c).is_file():
             try:
                 if os.environ.get('CREWKIT_GRAPHIFY_UNCHECKED') or subprocess.run([c,'--version'],capture_output=True,timeout=30).returncode==0:return Path(c)

@@ -52,6 +52,72 @@ class RegistryTest(unittest.TestCase):
         return subprocess.run([sys.executable, self.script, *args], cwd=cwd or self.root,
                               capture_output=True, text=True, encoding="utf-8")
 
+    def note_packet(self, wt):
+        source = wt / ".ai/tasks/7.json"
+        source.parent.mkdir(parents=True)
+        source.write_text(json.dumps(dict(owner="codex", task_id=7, worktree=str(wt),
+                                         compact_notes="Verify \u2713", secret="NEVER_COPY")))
+        return source, source.with_suffix(".compact.md")
+
+    def test_checkpoint_recovery(self):
+        source, target = self.note_packet(self.root)
+        cmd = ("checkpoint", "codex", "7")
+        self.assertNotEqual(self.command(*cmd).returncode, 0)
+        (self.root / ".git/info/exclude").write_text("/.ai/tasks/\n")
+        for args in (("claude", "7"), ("codex", "../7")):
+            self.assertNotEqual(self.command("checkpoint", *args).returncode, 0)
+        self.assertFalse(target.exists())
+        result = self.command(*cmd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / ".ai/claims").exists())
+        self.assertIn("Verify \u2713", target.read_text(encoding="utf8"))
+        self.assertNotIn("NEVER_COPY", target.read_text(encoding="utf8"))
+        self.assertEqual(self.command(*cmd, "--check").returncode, 0)
+        original = target.read_bytes()
+        source.write_bytes(source.read_bytes() + b" ")
+        self.assertNotEqual(self.command(*cmd, "--check").returncode, 0)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(self.command(*cmd).returncode, 0)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-q", "--allow-empty", "-m", "advance")
+        self.assertNotEqual(self.command(*cmd, "--check").returncode, 0)
+        target.write_bytes(original + b"manual")
+        self.assertNotEqual(self.command(*cmd).returncode, 0)
+        self.assertEqual(target.read_bytes(), original + b"manual")
+
+    def test_checkpoint_claim(self):
+        (self.root / ".git/info/exclude").write_text("/.ai/tasks/\n")
+        (self.root / ".ai/project.json").write_text('{"execution":"multi","base":"origin/develop","repository":"owner/repo"}')
+        wt = self.adopt(7, "ai/codex/issue-7")
+        source, target = self.note_packet(wt)
+        cmd = ("checkpoint", "codex", "7")
+        self.assertNotEqual(self.command(*cmd, cwd=wt).returncode, 0)
+        self.assertEqual(self.reserve_existing("codex", 7, wt).returncode, 0)
+        result = self.command(*cmd, cwd=wt)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        primary, _ = self.note_packet(self.root)
+        os.utime(primary, (2000000000, 2000000000))
+        self.assertNotEqual(self.command(*cmd, "--check", cwd=wt).returncode, 0)
+        source.write_bytes(source.read_bytes() + b" ")
+        primary.write_bytes(source.read_bytes())
+        os.utime(primary, (2000000000, 2000000000))
+        self.assertEqual(self.command(*cmd, cwd=wt).returncode, 0)
+        self.assertEqual(self.command(*cmd, "--check", cwd=wt).returncode, 0)
+        target.unlink()
+        self.assertEqual(primary.read_bytes(), source.read_bytes())
+
+    def test_checkpoint_invalid_paths(self):
+        (self.root / ".git/info/exclude").write_text("/.ai/tasks/\n")
+        source, target = self.note_packet(self.root)
+        data = json.loads(source.read_bytes())
+        for path in (".", "//invalid.example/share"):
+            source.write_text(json.dumps(dict(data, worktree=path)))
+            self.assertNotEqual(self.command("checkpoint", "codex", "7").returncode, 0)
+        source.write_text(json.dumps(data))
+        os.link(source, source.with_name("linked.json"))
+        self.assertNotEqual(self.command("checkpoint", "codex", "7").returncode, 0)
+        self.assertFalse(target.exists())
+
     def race(self, issues, scopes):
         workers = []
         for owner, issue, scope, cwd in zip(("claude", "codex"), issues, scopes, (self.root, self.peer)):

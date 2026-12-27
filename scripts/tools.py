@@ -26,7 +26,10 @@ def run_split(cmd,cwd=None,env=None,timeout=60):
         return r.returncode,r.stdout.strip(),r.stderr.strip()
     except (OSError,subprocess.SubprocessError) as e:return 127,'',str(e)[:200]
 def venv_python():
-    return next((p for p in (F/'.venv/Scripts/python.exe',F/'.venv/bin/python') if p.is_file()),None)
+    for root in crewkit.tool_roots('requirements.test.lock'):
+        for py in (root/'.venv/Scripts/python.exe', root/'.venv/bin/python'):
+            if py.is_file():
+                return py
 def pinned(spec,lock=None):
     if lock:
         for line in (F/lock).read_text(encoding='utf8').splitlines():
@@ -70,9 +73,19 @@ def probe_graphify(pr):
     if local:
         managed=(pr.p/'.ai/scripts/graph.py').read_bytes().replace(b'\r\n',b'\n')==(F/'core/templates/graph.py').read_bytes()
         if managed:
-            rc,out,err=run_split([sys.executable,'-I','.ai/scripts/graph.py','status','--json'],cwd=pr.p,env=clean_env())
-            try:ok='status' in json.loads(out)
-            except ValueError:ok=False
+            env = clean_env()
+            env['CREWKIT_HOME'] = str(F)
+            for key in ('CREWKIT_TOOLS_HOME', 'CREWKIT_GRAPHIFY'):
+                if key in os.environ:
+                    env[key] = os.environ[key]
+            rc,out,err=run_split([sys.executable,'-I','.ai/scripts/graph.py','status','--json'],cwd=pr.p,env=env)
+            try:
+                status = json.loads(out)
+                ok = (rc in (0, 1) and status['status'] in ('fresh','stale','missing')
+                      and status['available'] is True and g is not None
+                      and Path(status['graphify']).samefile(g))
+            except (ValueError, KeyError, TypeError, OSError):
+                ok = False
             pr.step('discoverable',ok,'project entry point from a clean environment' if ok else tidy((err or out)[-90:]))
         else:pr.step('discoverable',False,'entry point differs from the managed copy; not executed (run sync)')
     else:pr.step('discoverable',bool(g),'framework route only')
@@ -89,7 +102,13 @@ def probe_graphify(pr):
             pr.step('functional',rc==0 and nodes>0,f'built a {nodes}-node graph from a two-file fixture')
 def probe_playwright(pr):
     pr.step('configured',(F/'tools/package.json').is_file(),'tools/package.json pins @playwright/cli')
-    cli_exe=next((p for p in (F/'tools/node_modules/.bin/playwright-cli.cmd',F/'tools/node_modules/.bin/playwright-cli') if p.is_file()),None)
+    cli_exe = None
+    for root in crewkit.tool_roots('tools/package.json','tools/package-lock.json'):
+        modules = root/'tools/node_modules'
+        cli_exe = modules/'.bin'/('playwright-cli.cmd' if os.name == 'nt' else 'playwright-cli')
+        if cli_exe.is_file():
+            break
+        cli_exe = None
     pr.step('installed',bool(cli_exe),tidy(cli_exe) if cli_exe else 'run: python .ai/scripts/tools.py --prepare playwright-cli --yes')
     node=exe('node')
     pr.step('discoverable',bool(cli_exe and node),'framework tools folder and node on PATH' if node else 'node is missing')
@@ -97,7 +116,7 @@ def probe_playwright(pr):
     pr.step('executable',rc==0 and out.strip().endswith(pinned('@playwright/cli') or '?'),out[:40])
     if pr.deep and pr.reached==3:
         script="const {chromium}=require(process.argv[1]);(async()=>{const b=await chromium.launch();const g=await b.newPage();await g.setContent('<button onclick=\"this.textContent=\\'Done\\'\">Run</button>');await g.click('button');console.log(await g.textContent('button'));await b.close()})().catch(e=>{console.error(e.message);process.exit(1)})"
-        rc,out=run([node,'-e',script,str(F/'tools/node_modules/playwright-core')],timeout=90)
+        rc,out=run([node,'-e',script,str(modules/'playwright-core')],timeout=90)
         pr.step('functional',rc==0 and out.endswith('Done'),'headless chromium from the bundled playwright-core clicked a button; the CLI itself was only run with --version' if rc==0 else 'no usable browser (install one with the CLI, needs approval): '+tidy(out[:80]))
 def probe_gh(pr):
     path=cli(pr,'gh')
@@ -179,6 +198,12 @@ def prepare(p,tid,yes,dry):
     after=inventory(p,False,[tid])[tid]
     print(f'{tid}: '+('prepared and executable' if after['present'] else 'install finished but the tool is still not executable')+f' (project level {after["level"]})')
     return 0 if after['present'] else 1
+def benchmark_gaps(inv, deep):
+    required = {'python', 'git', 'node', 'graphify', 'playwright-cli', 'pyyaml'}
+    functional = {'graphify', 'playwright-cli'} if deep else set()
+    return sorted(tid for tid in required if tid not in inv or
+                  inv[tid]['reached'] < (4 if tid in functional else 3))
+
 def main(p,args):
     if args.prepare:
         ids=[args.prepare] if args.prepare!='auto' else [t for t in REG['tools'] if policy(p,t)=='auto' and REG['tools'][t].get('install')]
@@ -186,17 +211,33 @@ def main(p,args):
     inv=inventory(p,args.deep)
     wf=args.workflow
     if wf and wf not in REG['workflows']:sys.exit('unknown workflow; known: '+', '.join(REG['workflows']))
-    if args.json:print(json.dumps(dict(levels=LEVELS,workflow=wf,tools=inv),indent=2));return 0
+    gaps = benchmark_gaps(inv,args.deep) if wf == 'benchmark' else []
+    if args.json:
+        result = dict(levels=LEVELS,workflow=wf,tools=inv)
+        if wf == 'benchmark':
+            result['blocking_tools'] = gaps
+        print(json.dumps(result,indent=2))
+        return int(bool(gaps))
     for tid,t in inv.items():
         rel=t['for_'].get(wf) if wf else None
         print(f"{tid:15} {t['level']:12} {t['need']}{' ('+rel+' for '+wf+')' if rel else ''}")
         for n in t['notes']:print('    '+n)
         if t['reached']<3 and t['need']!='required':print('    fallback: '+t['fallback'])
     print('agent-verified: NOT VERIFIED for every tool; it needs a real Claude Code or Codex session and shows up as tool evidence in reports')
+    if gaps:
+        print('Benchmark blocked by ' + ', '.join(gaps))
+        return 1
     return 0
 def check(r,p,profile,deep,workflow):
     """Doctor rows TL10+: one per tool; limitations are material only when the selected workflow needs the tool."""
     inv=inventory(p,deep)
+    if workflow == 'benchmark':
+        import infra
+        gaps = benchmark_gaps(inv,deep)
+        if gaps:
+            r.add('TL08','tools',infra.FAIL,'Benchmark blocked by '+', '.join(gaps),
+                  'benchmark tools ready','missing or unverified',
+                  'Verify the trusted tool installation and rerun before starting any arm.',required=True)
     for i,(tid,t) in enumerate(inv.items()):
         if tid=='graphify' and not workflow:continue          # GR01 and GR02 already report it
         if t['provider'] and t['provider'] not in (profile.get('providers') or ['claude','codex']):continue

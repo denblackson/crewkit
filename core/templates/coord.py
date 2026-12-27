@@ -557,17 +557,23 @@ def skills_recorded(skills):
     return isinstance(skills, list) and bool(skills) and all(isinstance(x, str) and entry.match(x) for x in skills)
 
 
-def packet_check(root, record):
+def latest_packet(root, record):
     """Refuse to call a claim finished while its task packet is behind. The packet changed last is the live one.
     Packets are untrusted text: bounded, and no path in them is opened outside .ai/artifacts."""
     def spelled(path):
         return os.path.normcase(os.path.normpath(path))
 
     roots, issue, found = [root, Path(record["worktree"])], record["issue"], []
+    for base in roots:
+        for directory in (base / ".ai", base / ".ai/tasks"):
+            if os.path.lexists(directory) and is_boundary(directory, base.stat().st_dev):
+                raise ValueError("Unsafe task directory")
     for path in {p for base in roots for p in (base / ".ai/tasks").glob("*.json")}:
         changed = float("inf")              # a matching packet that cannot be read decides, and refuses
         try:
-            info = path.stat()
+            info = path.lstat()
+            if is_link(path) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise ValueError("Unsafe packet")
             changed = info.st_mtime_ns
             data = json.loads(path.read_text(encoding="utf-8-sig")) if info.st_size <= 1_000_000 else None
         except FileNotFoundError:
@@ -579,10 +585,17 @@ def packet_check(root, record):
         if (path.stem in (str(issue), f"issue-{issue}", f"task-{issue}") or str(fields.get("issue")).lstrip("#") == str(issue)
                 or isinstance(worktree, str) and worktree and spelled(worktree) == spelled(record["worktree"])):
             found.append((changed, path, data))
-    if not found:
+    return max(found, key=lambda x: x[:2]) if found else None
+
+
+def packet_check(root, record):
+    issue = record["issue"]
+    latest = latest_packet(root, record)
+    if not latest:
         print(f"warning: no task packet for issue #{issue} in .ai/tasks, so its verification was not checked", file=sys.stderr)
         return
-    _, path, data = max(found, key=lambda x: x[:2])
+    roots = [root, Path(record["worktree"])]
+    _, path, data = latest
     if isinstance(data, dict) and not skills_recorded(data.get("skills")):
         print(f"warning: the task packet {path.as_posix()!r} does not record in skills which domain skills apply. Each entry reads "
               "'NAME: loaded' or 'NAME: not loaded: REASON', or one reads 'none: REASON'", file=sys.stderr)
@@ -901,12 +914,99 @@ def report_main(args, root, directory, records):
         print(json.dumps(row(entry)))
 
 
+def checkpoint(root, records, args):
+    """Render only owner-curated notes. The JSON packet remains authoritative."""
+    wt = Path(git("rev-parse", "--show-toplevel")).resolve()
+    task = args.task
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", task):
+        raise ValueError("Invalid task filename")
+    claims = [r for r in records.values() if same_path(r["worktree"], wt)]
+    config = profile(root)
+    if not config or config.get("execution", "single") not in ("single", "multi"):
+        raise ValueError("Invalid project profile")
+    if claims or task in records or config.get("execution") == "multi":
+        if len(claims) != 1 or wt not in registered_worktrees():
+            raise ValueError("Expected one claim for this worktree")
+        claim = claims[0]
+        if (claim["agent"] != args.agent or str(claim["issue"]) != task
+                or git("branch", "--show-current") != claim["branch"]):
+            raise ValueError("Checkpoint owner, issue or branch differs from claim")
+
+    folder = wt / ".ai/tasks"
+    source = folder / (task + ".json")
+    target = folder / (task + ".compact.md")
+    for directory in (wt / ".ai", folder):
+        if is_boundary(directory, wt.stat().st_dev):
+            raise ValueError("Unsafe task directory")
+    for path in (source, target):
+        if os.path.lexists(path) and (is_link(path) or not path.is_file() or path.stat().st_nlink != 1):
+            raise ValueError("Unsafe checkpoint file")
+        if gitc(wt, "check-ignore", "-q", "--", path.relative_to(wt).as_posix())[0] != 0:
+            raise ValueError("Packet and checkpoint must be ignored and untracked")
+
+    if source.stat().st_size > 1_000_000 or target.exists() and target.stat().st_size > 32_000:
+        raise ValueError("Oversize packet or checkpoint")
+    raw = source.read_bytes()
+    if claims:
+        latest = latest_packet(root, claim)
+        if not latest or (latest[1] != source and (latest[2] is None or latest[1].read_bytes() != raw)):
+            raise ValueError("Reconcile the latest task packet in the task checkout first")
+    packet = json.loads(raw)
+    if not isinstance(packet, dict) or packet.get("owner") != args.agent:
+        raise ValueError("Packet owner mismatch")
+    if packet.get("task_id") is None or str(packet["task_id"]) != task or str(packet.get("issue", task)).lstrip("#") != task:
+        raise ValueError("Packet task mismatch")
+    checkout = packet.get("worktree")
+    if (not isinstance(checkout, str) or not Path(checkout).is_absolute()
+            or os.path.normcase(os.path.normpath(checkout)) != os.path.normcase(str(wt))):
+        raise ValueError("Packet belongs to another checkout")
+    notes = packet.get("compact_notes")
+    if not isinstance(notes, str) or not notes.strip() or len(notes) > 4000:
+        raise ValueError("Provide 1 to 4000 characters of sanitized compact_notes in the packet")
+    head = git("rev-parse", "HEAD")
+    body = (f"# Recovery for {task}\n\nOwner {args.agent} | HEAD {head}\n\n"
+            f"Packet SHA-256 {hashlib.sha256(raw).hexdigest()}\n\n"
+            "Verify current instructions, claim, working changes and pending checks before resuming.\n\n"
+            + "\n".join("    " + line for line in notes.splitlines()) + "\n").encode()
+    prefix = f"<!-- CrewKit checkpoint {task} {args.agent} ".encode()
+    def render(data):
+        return prefix + hashlib.sha256(data).hexdigest().encode() + b" -->\n" + data
+    expected = render(body)
+    prior = target.read_bytes() if target.exists() else None
+    if args.check and prior != expected:
+        raise ValueError("Missing or stale checkpoint. Reconcile from packet and source.")
+    if prior != expected:
+        if prior is not None and prior != render(prior.partition(b"\n")[2]):
+            raise ValueError("Refusing to overwrite an edited or unrelated file")
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as handle:
+            tmp = Path(handle.name)
+            try:
+                handle.write(expected)
+                handle.flush()
+                os.fsync(handle.fileno())
+            except OSError:
+                handle.close()
+                tmp.unlink(missing_ok=True)
+                raise
+        try:
+            if source.read_bytes() != raw or (target.read_bytes() if target.exists() else None) != prior:
+                raise ValueError("Checkpoint inputs changed during save")
+            os.replace(tmp, target)
+        finally:
+            tmp.unlink(missing_ok=True)
+    print(target.relative_to(wt).as_posix())
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         getattr(stream, "reconfigure", lambda **_: None)(encoding="utf-8", errors="replace")      # paths and branch names are UTF-8 whatever the console code page
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="cmd", required=True)
     report_commands(commands)
+    note = commands.add_parser("checkpoint", help="Save or check an ignored task recovery note")
+    note.add_argument("agent")
+    note.add_argument("task", help="Packet filename stem, issue number for a claimed task")
+    note.add_argument("--check", action="store_true", help="Verify note against packet and HEAD")
     workspace = commands.add_parser("workspace", help="Resolve or allocate a project-scoped temporary directory")
     workspace.add_argument("kind", choices=WORKSPACE_KINDS)
     workspace.add_argument("task", nargs="?")
@@ -942,7 +1042,7 @@ def main():
     args = parser.parse_args()
     if args.cmd not in ("list", "report", "workspace") and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
         raise ValueError("Use a lowercase session slug")
-    if args.cmd == "report" and getattr(args, "agent", None) and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
+    if args.cmd in ("report", "checkpoint") and getattr(args, "agent", None) and not re.fullmatch("[a-z][a-z0-9-]{0,62}", args.agent):
         raise ValueError("Use a lowercase session slug")
     root = shared_root()
     if args.cmd == "workspace":
@@ -959,6 +1059,8 @@ def main():
         raise ValueError("Unsafe registry path")
     directory = root / ".ai/claims"
     path = directory / "active.json"
+    if args.cmd == "checkpoint" and not directory.exists():
+        return checkpoint(root, {}, args)
     if args.cmd == "list":
         # Registry replacements are atomic. A lookup needs neither a lock nor write access.
         try:
@@ -979,6 +1081,8 @@ def main():
         return report_main(args, root, directory, load(path))
     with locked(directory):
         records = load(path)
+        if args.cmd == "checkpoint":
+            return checkpoint(root, records, args)
         begin, finish, notes = None, None, []
         if args.cmd == "reserve":
             batch = json.loads(Path(args.spec).read_text(encoding="utf-8-sig"))

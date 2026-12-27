@@ -10,6 +10,9 @@ Pass a bounded handoff from the existing packet with the diff, acceptance criter
 
 For re-review, prefer native continuation with the same independent reviewer when the original review basis remains valid, the modified diff and affected checks can be supplied clearly, and no security or policy requirement calls for fresh review. Send the changed hunks, their revision or diff reference, and the findings to recheck. The reviewer must remain independent of implementation and eligible for the revised assignment. Use a fresh eligible independent reviewer if independence or context is invalidated, scope changes materially, fresh review is required, or native continuation is unavailable. Also prefer a fresh one when the reviewer's context is large (roughly above 50,000 tokens) and its provider cache has expired (in Claude Code about five minutes after its last turn), because continuing then loads that whole context again; give it the normal handoff with the full diff, the changed hunks, and the earlier findings with the claimed fix for each. It verifies every fix itself, and a finding stays open until it does. Leave any required gate blocked until eligible independent review is established.
 
+# Efficiency changes
+Compare against the same acceptance criteria, architecture, error handling, compatibility, security, readability, maintainability, tests and relevant performance constraints. Record defects and rework alongside usage. Reject regressions even when tokens fall. Treat incomplete measurements as inconclusive. Keep required final checks and independent reviews.
+
 # Completion
 Use the agreed endpoint. A full audit or an opened PR completes the task only when delivery ends there. When authorized work includes merge and integration, verify both before reporting. This rule grants no publication authority. Keep intermediate evidence in the task packet. Follow routing.md for escalation and .ai/WORKFLOW.md for Multi AI handoff.
 
