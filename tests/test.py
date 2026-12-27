@@ -46,17 +46,17 @@ class Suite(unittest.TestCase):
         routing = (self.p/'.ai/policies/routing.md').read_text(encoding='utf8')
         delivery = (self.p/'.ai/policies/delivery.md').read_text(encoding='utf8')
         for rule in (
-            'only when the user explicitly opts in',
+            'when the user explicitly opts in for the project, session or assignment',
             'Keep trivial tasks with the owner unless an independent gate applies',
-            'Economy: bounded evidence collection',
+            '| Economy | Bounded evidence collection',
             'security risk, reasoning required, verification difficulty',
             'routine independent review of a bounded change',
-            'Advanced: material ambiguity, cross-component reasoning, or difficult verification',
+            '| Advanced | Material ambiguity, complex cross-component reasoning, or difficult verification',
             'Independence is a delivery requirement at every applicable tier',
             'assignment-specific reason for higher capability or effort',
-            'Critical: security-sensitive, destructive, production or breaking-change',
+            '| Critical | Critical architecture, security-sensitive, destructive, production, breaking or otherwise high-risk work or review',
             'Apply the highest matching minimum',
-            'Keep existing user-selected models and explicit model or effort overrides',
+            'Preserve explicit user choices at their declared scope and enforced provider settings',
             'controls the user left open',
             'If an explicit user choice is unavailable, pause the assignment',
             'unless the user already authorized an eligible alternative',
@@ -75,7 +75,7 @@ class Suite(unittest.TestCase):
                      'do not send a separate model-routing notification',
                      'Never substitute self-review for required independence'):
             self.assertIn(rule, delivery)
-        tiers = [line for line in routing.splitlines() if line.startswith(('- Balanced:', '- Advanced:'))]
+        tiers = [line for line in routing.splitlines() if line.startswith(('| Balanced |', '| Advanced |'))]
         self.assertEqual(len(tiers), 2)
         self.assertIn('routine independent review', tiers[0])
         self.assertNotIn('independent review', tiers[1])
@@ -748,10 +748,67 @@ class TaskChats(unittest.TestCase):
         rules=flow.split('# Task chats\n')[1].split('\n# ')[0]
         for need in ('start no other task chat','never adds a permission that the user did not give','reserves with its own slug','runs the required reviews',
                      'use_worktree false','is not a completion','at most ten lines','automatic cleanup from the primary checkout','Archive, do not delete',
-                     'resumes the claim with the same owner','Keep the coordinating chat intact during active work','If no chat can be started',
-                     'apply to Multi AI. In Single AI','First Mate changes no files until it has ended','only where they were said about this task','the one completion notice','task and report ID with location','If the notice was sent before the merge','no agent or command running','refuses every ignored file'):self.assertIn(need,rules)
+                     'resumes the claim with the same owner','Keep the coordinating chat intact during active work','If no chat can be started', 'standalone publication or rollout', 'current owner and chat',
+                     'without inherited transcript', 'context fresh', 'native create_thread', 'local environment',
+                     'A chat that changes no files needs no worktree', 'packet is the completion record',
+                     'apply to Multi AI. In Single AI','First Mate changes no files until it has ended',
+                     'existing approval and verification records', 'publication, merging or deployment only where they were said about this task','the one completion notice','task and report ID with location','If the notice was sent before the merge','no agent or command running','refuses every ignored file'):self.assertIn(need,rules)
+        self.assertIn('Automatic model routing in core/policies/routing.md', rules)
+        self.assertIn('before selecting a launch path', rules)
+        self.assertIn('the eligible settings to apply before the first turn', rules)
+        self.assertIn('Pause the affected assignment if eligible effective settings cannot be established', rules)
+        launch = routing.split('# Automatic model routing\n')[1].split('\n# ')[0]
+        for need in ('before the first turn', 'exact revision, target, successful prerequisite checks',
+                     'Critical capability floor for production work', 'settings and independence',
+                     'If rollout eligibility or authority is uncertain, pause', 'no publication or deployment authority',
+                     'explicit user choices', 'enforced provider settings', 'model and thinking',
+                     'Keep authorized follow-up delivery with the existing task owner',
+                     'A requested model alone is insufficient', 'missing runtime evidence as unverified',
+                     'unless the user already authorized an eligible alternative',
+                     'leave the affected assignment and any required gate blocked'):
+            self.assertIn(need, launch)
+        tiers = {
+            'Economy': ('gpt-6.1-terra', 'low'),
+            'Simple': ('gpt-6.2-sol', 'low'),
+            'Balanced': ('gpt-6.2-sol', 'medium'),
+            'Advanced': ('gpt-6.3-astra', 'medium'),
+            'Critical': ('gpt-6.3-astra', 'high'),
+        }
+        rows = [line.strip('|').split('|') for line in launch.splitlines() if line.startswith('| ')]
+        selections = {cells[0].strip(): (cells[2].strip(), cells[3].strip()) for cells in rows[2:]}
+        self.assertEqual(selections, tiers)
+        self.assertIn('framework maintenance and publication-only work',agents)
         for rule in ('affected definitions, contracts, callers and tests','Expand to whole files','Recover truncated guidance','No hosted index','No duplicate scans, agents for routine commands','mandatory full reads','Keep required review diffs complete'):
             self.assertIn(rule,routing)
+    def test_profile_opt_in_activates_both_providers_without_model_defaults(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / 'p'
+            subprocess.run(['git', 'init', '-q', str(p)], check=True)
+            run = lambda action: subprocess.run([sys.executable, A, action, str(p)], check=True, capture_output=True)
+            run('prepare')
+            run('bootstrap')
+            profile_path = p / '.ai/project.json'
+            profile = json.loads(profile_path.read_bytes())
+            enabled = 'The owner enabled automatic model routing for this project.'
+            agents = p / 'AGENTS.md'
+            self.assertNotIn(enabled, agents.read_text(encoding='utf-8'))
+            for value, expected in ((True, True), ('true', False), (1, False), (False, False)):
+                with self.subTest(value=value):
+                    profile['automatic_model_routing'] = value
+                    profile_path.write_text(json.dumps(profile), encoding='utf-8')
+                    run('sync')
+                    self.assertEqual(enabled in agents.read_text(encoding='utf-8'), expected)
+                    codex = tomllib.loads((p / '.codex/agents/reviewer.toml').read_text(encoding='utf-8'))
+                    self.assertNotIn('model', codex)
+                    self.assertNotIn('model_reasoning_effort', codex)
+                    claude = (p / '.claude/agents/reviewer.md').read_text(encoding='utf-8')
+                    self.assertNotIn('\nmodel:', claude.split('---')[1])
+                    self.assertNotIn('\neffort:', claude.split('---')[1])
+                    self.assertFalse((p / '.codex/config.toml').exists())
+                    self.assertFalse((p / '.claude/settings.json').exists())
+            self.assertEqual((p / 'CLAUDE.md').read_text(encoding='utf-8').strip(), '@AGENTS.md')
+
+
     def test_execution_and_recovery_reach_both_providers(self):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/'p'
@@ -781,7 +838,11 @@ class TaskChats(unittest.TestCase):
     def test_prompt_asks_for_task_chats_within_the_authorization(self):
         prompt=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8').split('## 00 - First Mate')[1].split('### One chat per task')[0]
         quoted='\n'.join(l for l in prompt.splitlines() if l.startswith('>'))
-        for need in ('start a separate chat for each issue or feature','for that task only','never delete it','does not expand the approved task scope'):self.assertIn(need,quoted)
+        for need in ('fresh, visible Task chat for each new substantial assignment','for that task only','never delete it','does not expand the approved task scope'):self.assertIn(need,quoted)
+        maintenance=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8').split('## 04 - AI Infrastructure')[1].split('## 05')[0]
+        for need in ('I explicitly ask you to start one fresh, visible Task chat', 'maintenance or publication assignment',
+                     'Automatic model routing', 'its existing authorizations', 'their current owner'):
+            self.assertIn(need,maintenance)
 
 class SkillTableAndReviewOrder(unittest.TestCase):
     """The wording reaches a generated project and both provider adapters (static; no provider session runs here)."""
