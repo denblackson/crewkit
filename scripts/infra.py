@@ -298,14 +298,35 @@ def check_tools(r,profile):
     missing=[e for e in exes if not (shutil.which(e) if os.path.dirname(e) else crewkit.which_outside_cwd(e))]
     r.add('TL03','tools',WARN if missing else PASS,'project commands need: '+short(missing) if missing else 'project command tools found: '+short(exes),'tools used by project commands exist',f'{len(missing)} missing','Install them before running verification.',required=False)
 
-def check_plugins(r,p,gov,home):
+def check_plugins(r,p,gov,home,workflow=None):
     conf=gov.get('conflicting_plugins',{})
     on=[]
-    for f in (p/'.claude/settings.local.json',p/'.claude/settings.json',home/'.claude/settings.json'):
-        try:ep=jload(f).get('enabledPlugins',{}) if f.exists() else {}
-        except Exception:continue
-        on+=[f'{k} ({f.name})' for k in conf if ep.get(k) is True]
-    r.add('PL01','plugins',WARN if on else PASS,'conflicting plugin enabled: '+short(on) if on else 'no conflicting plugin enabled','governance-listed plugins disabled',f'{len(on)} enabled','Set the plugin to false in .claude/settings.local.json. Doctor never changes plugins.')
+    isolated = os.environ.get('CREWKIT_DOCTOR_HOME')
+    def profile(name, default):
+        return home/default if isolated else Path(os.environ.get(name) or home/default)
+
+    claude = profile('CLAUDE_CONFIG_DIR', '.claude')
+    codex = profile('CODEX_HOME', '.codex')
+    configs = (claude/'settings.json', p/'.claude/settings.json', p/'.claude/settings.local.json',
+               codex/'config.toml', p/'.codex/config.toml')
+    for f in configs:
+        try:
+            raw = f.read_text(encoding='utf-8-sig')
+            toml = f.suffix == '.toml'
+            plugins = (tomllib.loads(raw).get('plugins', {}) if toml else
+                       json.loads(raw).get('enabledPlugins', {}))
+            for key in conf:
+                enabled = plugins.get(key, {}).get('enabled', False) if toml else plugins.get(key, False)
+                if not isinstance(enabled, bool):
+                    raise ValueError('invalid plugin setting')
+                if enabled:
+                    on.append(f'{key} ({f.name})')
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, AttributeError):
+            on.append(f'unverified settings ({f.name})')
+    blocking = bool(on) and workflow == 'benchmark'
+    r.add('PL01','plugins',FAIL if blocking else WARN if on else PASS,'plugin conflict or unreadable settings: '+short(on) if on else 'no conflicting plugin enabled','governance-listed plugins disabled',f'{len(on)} enabled','Check provider settings and disable overlapping hooks for the benchmark. Doctor never changes plugins.',required=blocking)
 
 def check_mcp(r,home,deep):
     if not deep:r.add('MC01','mcp',SKIP,'optional integrations are checked with --deep','n/a','not run','Run doctor --deep.',required=False);return
@@ -399,7 +420,7 @@ def main(p,project,deep,as_json,workflow=None):
     import tools
     if workflow and workflow not in tools.REG['workflows']:r.add('TL09','tools',FAIL,'unknown workflow '+workflow+'; known: '+', '.join(tools.REG['workflows']),'a known workflow','unknown','Use one of the listed workflows, or omit --workflow.')
     else:tools.check(r,p,profile,deep,workflow)
-    check_plugins(r,p,gov,home)
+    check_plugins(r,p,gov,home,workflow)
     check_mcp(r,home,deep)
     check_bootstrap(r,p,lock,deep,render)
     return emit(r,p,deep,as_json,lock)

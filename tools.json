@@ -2,6 +2,7 @@
   "version": 1,
   "levels": ["configured", "installed", "discoverable", "executable", "functional"],
   "workflows": {
+    "benchmark": "full graph and browser benchmark preflight before model use",
     "architecture": "dependency, cross-service, event-flow or authorization impact analysis, large refactors",
     "ui-smoke": "a UI change that must be exercised in a real browser",
     "delivery": "push, pull request and CI evidence",
