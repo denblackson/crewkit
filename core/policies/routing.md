@@ -51,7 +51,9 @@ Choose the lowest suitable tier for each assignment. Assess technical complexity
 | Simple | Localized, reversible fixes with known scope and straightforward verification | gpt-6.2-sol | low |
 | Balanced | Standard implementation or tests, scoped investigation, or routine independent review of a bounded change | gpt-6.2-sol | medium |
 | Advanced | Material ambiguity, complex cross-component reasoning, or difficult verification | gpt-6.3-astra | medium |
-| Critical | Critical architecture, security-sensitive, destructive, production, breaking or otherwise high-risk work or review | gpt-6.3-astra | high |
+| Critical | Critical architecture, security-sensitive, destructive, production, breaking or otherwise high-risk work or review | gpt-6.3-astra | medium |
+
+Use Medium for Codex Astra assignments under automatic routing. Medium is the maximum effort for Astra, including settings supplied by role configuration, inheritance, provider controls or fallback. If any effective Astra setting exceeds Medium, surface the conflict and pause the affected assignment. Critical remains a risk tier with the same capability, verification and independent review requirements. If Astra Medium cannot meet the requirements of a Critical assignment, surface the blocker and keep the affected assignment and its required gates blocked.
 
 Unresolved plausible critical risk requires Critical until clarified. Independence is a delivery requirement at every applicable tier. Document the assignment-specific reason for higher capability or effort.
 

@@ -5,7 +5,10 @@
 # model without a requested/configured effort may use its own default effort.
 # Use the model and effort pair in Automatic model routing in
 # .ai/policies/routing.md. Check the active inventory and effort support.
-# Host inventory may differ from CLI.
+# Host inventory may differ from CLI. Select Astra at Medium and enforce the
+# Medium effort ceiling for effective Astra settings, including static roles,
+# inheritance and fallback. Pause on conflicting settings or when Astra Medium
+# cannot meet the requirements of a Critical assignment.
 # Preserve existing settings. If native spawn controls are absent, use only
 # an eligible existing static role or eligible inheritance. Record resolved
 # model and effort when surfaced; otherwise mark the resolution unverified.

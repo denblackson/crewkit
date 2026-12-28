@@ -62,6 +62,12 @@ class Suite(unittest.TestCase):
             'unless the user already authorized an eligible alternative',
             'If a CrewKit-selected model or effort is unavailable, use a supported eligible alternative',
             'Never silently downgrade Critical work',
+            'Medium is the maximum effort for Astra',
+            'including settings supplied by role configuration, inheritance, provider controls or fallback',
+            'If any effective Astra setting exceeds Medium, surface the conflict and pause the affected assignment',
+            'Critical remains a risk tier with the same capability, verification and independent review requirements',
+            'If Astra Medium cannot meet the requirements of a Critical assignment, surface the blocker',
+            'use low, low, medium, medium and high effort respectively',
             'any required gate blocked',
             'establish eligible effective settings before dispatch',
             'A requested model alone is insufficient',
@@ -113,6 +119,10 @@ class Suite(unittest.TestCase):
                 self.assertEqual(config['developer_instructions'].strip(), body.strip())
                 self.assertIn('native spawn model and reasoning controls', codex)
                 self.assertIn('role fields take precedence', codex)
+                self.assertIn('Select Astra at Medium', codex)
+                self.assertIn('Medium effort ceiling for effective Astra settings', codex)
+                self.assertIn('Pause on conflicting settings', codex)
+                self.assertNotIn('Astra', header)
                 self.assertIn('native Agent model alias', header)
                 self.assertIn('allowlists can override or substitute', header)
                 for adapter in (codex, header):
@@ -772,7 +782,7 @@ class TaskChats(unittest.TestCase):
             'Simple': ('gpt-6.2-sol', 'low'),
             'Balanced': ('gpt-6.2-sol', 'medium'),
             'Advanced': ('gpt-6.3-astra', 'medium'),
-            'Critical': ('gpt-6.3-astra', 'high'),
+            'Critical': ('gpt-6.3-astra', 'medium'),
         }
         rows = [line.strip('|').split('|') for line in launch.splitlines() if line.startswith('| ')]
         selections = {cells[0].strip(): (cells[2].strip(), cells[3].strip()) for cells in rows[2:]}
