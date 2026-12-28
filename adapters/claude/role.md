@@ -7,6 +7,10 @@
 # settings and managed allowlists can override or substitute the selection.
 # Use the Claude tier and effort guidance in Automatic model routing in
 # .ai/policies/routing.md. Check active availability and effort support.
+# Use Opus at Medium for Advanced and Critical. The ceiling applies to effective
+# settings, including static roles, inheritance and fallback. Pause if eligible
+# effective settings or the assignment's requirements cannot be satisfied
+# within the ceiling.
 # Preserve existing settings. Use an eligible existing static role or eligible
 # inheritance when invocation controls are unavailable. Extended thinking
 # follows the parent. Check resolved model and effort in native telemetry when

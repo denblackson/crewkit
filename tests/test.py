@@ -62,12 +62,14 @@ class Suite(unittest.TestCase):
             'unless the user already authorized an eligible alternative',
             'If a CrewKit-selected model or effort is unavailable, use a supported eligible alternative',
             'Never silently downgrade Critical work',
-            'Medium is the maximum effort for Astra',
+            'Use Medium for Advanced and Critical assignments in both providers',
+            'Medium is the maximum effort for those tiers and for Codex Astra at any tier',
             'including settings supplied by role configuration, inheritance, provider controls or fallback',
-            'If any effective Astra setting exceeds Medium, surface the conflict and pause the affected assignment',
+            'If eligible effective settings cannot be established within the ceiling',
             'Critical remains a risk tier with the same capability, verification and independent review requirements',
-            'If Astra Medium cannot meet the requirements of a Critical assignment, surface the blocker',
-            'use low, low, medium, medium and high effort respectively',
+            "Medium cannot meet the assignment's requirements, surface the blocker and keep the affected assignment and its required gates blocked",
+            'Opus for Advanced and Critical',
+            'use low, low, medium, medium and medium effort respectively',
             'any required gate blocked',
             'establish eligible effective settings before dispatch',
             'A requested model alone is insufficient',
@@ -119,10 +121,14 @@ class Suite(unittest.TestCase):
                 self.assertEqual(config['developer_instructions'].strip(), body.strip())
                 self.assertIn('native spawn model and reasoning controls', codex)
                 self.assertIn('role fields take precedence', codex)
-                self.assertIn('Select Astra at Medium', codex)
-                self.assertIn('Medium effort ceiling for effective Astra settings', codex)
-                self.assertIn('Pause on conflicting settings', codex)
-                self.assertNotIn('Astra', header)
+                self.assertIn('select Astra at Medium', codex)
+                self.assertIn('Use Medium for Advanced and Critical', codex)
+                self.assertIn('Use Opus at Medium for Advanced and Critical', header)
+                for adapter in (codex, header):
+                    guidance = adapter.replace('# ', '').replace('\n', ' ')
+                    self.assertIn('static roles, inheritance and fallback', guidance)
+                    self.assertIn('Pause if eligible effective settings', guidance)
+                    self.assertIn("the assignment's requirements cannot be satisfied", guidance)
                 self.assertIn('native Agent model alias', header)
                 self.assertIn('allowlists can override or substitute', header)
                 for adapter in (codex, header):
