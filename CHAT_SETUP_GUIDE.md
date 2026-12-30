@@ -68,11 +68,13 @@ The model menu of an Orca chat also lists the other agents, so the work can go o
 
 1. Wait until the current agent has stopped.
 2. Open the model menu and pick another agent, its model and its effort. The recommended models are in `.ai/policies/routing.md`.
-3. In a First Mate chat paste the First Mate prompt again. In a task chat send this message:
+3. In a task chat write "Continue". AGENTS.md tells the new agent to check the task packet, the reservation and Git before any edit. In a First Mate chat paste the First Mate prompt again.
 
-> Continue this task. You replaced the previous agent in this chat and may have only part of the conversation. Before any edit read AGENTS.md, .ai/WORKFLOW.md (Recovery), the task packet in .ai/tasks, coord.py list, and git status and diff in the task worktree. Keep the same reservation owner. Ask me before push, PR and merge.
+Orca passes the earlier conversation to the new agent, but in some cases only a recent part of it. Check the new agent's summary of what is done before it goes on. If it edits files without such a check, stop it and write: "Follow Recovery in .ai/WORKFLOW.md first."
 
-Orca passes the earlier conversation to the new agent, but in some cases only a recent part of it. The packet and Git are the reliable record. Check the new agent's summary of what is done before it continues. If the menu cannot switch the agent, open a new tab, send the same message with the task identifier, say that you authorize it to take over the reservation, and do not use the old chat for that task again. We have not yet tested a switch in the middle of a task.
+If the menu cannot switch the agent, open a new tab and write: "Act as First Mate for this one task and start no other task chat. Continue issue NUMBER. The previous chat has stopped, and I authorize you to take over its reservation." Do not use the old chat for that task again.
+
+We have not yet tested a switch in the middle of a task.
 
 ## Reports between chats
 
