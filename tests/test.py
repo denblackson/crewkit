@@ -62,7 +62,7 @@ class Suite(unittest.TestCase):
             'unless the user already authorized an eligible alternative',
             'If a CrewKit-selected model or effort is unavailable, use a supported eligible alternative',
             'Never silently downgrade Critical work',
-            'Use Medium for Advanced and Critical assignments in both providers',
+            'Use Medium for Advanced and Critical assignments in every provider',
             'Medium is the maximum effort for those tiers and for Codex Astra at any tier',
             'including settings supplied by role configuration, inheritance, provider controls or fallback',
             'If eligible effective settings cannot be established within the ceiling',
@@ -109,6 +109,7 @@ class Suite(unittest.TestCase):
                          {p.stem for p in claude_roles.glob('*.md')})
         self.assertIn('.codex/agents/<role>.toml', routing)
         self.assertIn('.claude/agents/<role>.md', routing)
+        self.assertIn('.agents/agents/<role>.md', routing)
         for path in codex_roles.glob('*.toml'):
             with self.subTest(role=path.stem):
                 codex = path.read_text(encoding='utf8')
@@ -250,6 +251,84 @@ class Profiles(unittest.TestCase):
         self.assertTrue(self.have('.agents/skills/crewkit-workflow/SKILL.md') and self.have('.codex/agents/reviewer.toml'))
         self.assertFalse(self.have('CLAUDE.md') or self.have('.claude'))
         self.cli('doctor')
+    def roles(self):
+        return {f.stem:f.read_text(encoding='utf8').split('---',2) for f in (self.p/'.agents/agents').glob('*.md')}
+    def test_antigravity_only(self):
+        self.profile['providers']=['antigravity'];self.save();self.start()
+        self.assertTrue(self.have('AGENTS.md') and self.have('.agents/skills/crewkit-workflow/SKILL.md'))
+        self.assertFalse(self.have('CLAUDE.md') or self.have('.claude') or self.have('.codex'))
+        roles=self.roles();self.assertEqual(set(roles),{'explorer','architect','reviewer','security','backend','frontend'})
+        for n,(_,header,body) in roles.items():
+            tools=next(x for x in header.splitlines() if x.startswith('tools:'))
+            self.assertEqual(tools,'tools: [read_file, edit_file, write_file, run_command, send_message]' if n in ('backend','frontend') else 'tools: [read_file, send_message]')
+            self.assertNotRegex(header,r'(?m)^\s*(model|effort)\s*:');self.assertNotIn('invoke_subagent',header);self.assertIn('No delegation',body)
+        self.assertIn('0 changes',self.cli('sync').stdout)
+        d=self.cli('doctor');self.assertNotIn('FAIL',d.stdout.replace('FAIL 0',''))
+    def test_antigravity_joins_the_other_providers(self):
+        mine=self.p/'.agents/agents/mine.md'
+        del self.profile['providers'];self.save();self.start()
+        self.assertFalse(self.have('.agents/agents'))                       # opt-in: the default stays Codex and Claude
+        mine.parent.mkdir();mine.write_text('own');self.cli('sync');self.assertNotIn('LK04 ',''.join(x for x in self.cli('doctor').stdout.splitlines() if 'FAIL' in x))
+        self.profile['providers']=['codex','claude','antigravity'];self.save()
+        r=self.cli('sync',ok=False);self.assertNotEqual(r.returncode,0);self.assertIn('unmanaged discovery file',r.stderr);self.assertEqual(mine.read_text(),'own')
+        mine.unlink();self.cli('sync')
+        for n,(_,_,body) in self.roles().items():
+            self.assertEqual(body.strip(),(self.p/f'.claude/agents/{n}.md').read_text(encoding='utf8').split('---',2)[2].strip())
+        self.assertNotIn('FAIL',self.cli('doctor').stdout.replace('FAIL 0',''))
+        self.profile['providers']=['codex','claude'];self.save();self.cli('sync');self.assertTrue(self.have('.agents/agents/reviewer.md'))   # never dropped silently
+        f=self.p/'.agents/agents/reviewer.md';f.write_text(f.read_text(encoding='utf8').replace('[read_file,','[read_file, run_command,'),encoding='utf8')
+        d=self.cli('doctor',ok=False);self.assertRegex(d.stdout,r'FAIL\] AG02[^\n]*reviewer')
+        f.write_text(f.read_text(encoding='utf8').replace('[read_file, run_command,','[read_file,')+'Extra rule.',encoding='utf8')
+        self.assertRegex(self.cli('doctor',ok=False).stdout,r'FAIL\] AG03[^\n]*reviewer')
+        f.unlink();self.assertRegex(self.cli('doctor',ok=False).stdout,r'FAIL\] AG01[^\n]*reviewer')
+    def test_agy_command_opens_only_this_project(self):
+        tools=self.p.parent/'bin';tools.mkdir();exe=tools/('agy.exe' if os.name=='nt' else 'agy');exe.write_bytes(b'');exe.chmod(0o755)
+        work=self.p.parent/'projects';work.mkdir();subprocess.run(['git','-C',self.p,'config','crewkit.workspace',str(work.resolve())],check=True)
+        (self.p/'agy.exe').write_bytes(b'planted')
+        def agy(*a,cwd=None):
+            return subprocess.run([sys.executable,A,'agy',cwd or self.p,'--dry-run',*a],text=True,capture_output=True,cwd=self.p,env=dict(os.environ,PATH=str(tools)+os.pathsep+os.environ['PATH']))
+        self.assertIn('add "antigravity" to providers',agy().stderr)
+        self.profile['providers']=['antigravity'];self.save()
+        r=agy();self.assertEqual(r.returncode,0,r.stderr);got=json.loads(r.stdout)
+        self.assertEqual(Path(got[0]).parent.resolve(),tools.resolve());self.assertEqual(got[got.index('--model')+1],'gemini-4-neon-medium')
+        folder=Path(got[got.index('--add-dir')+1]);self.assertEqual((folder.name,folder.parent.parent),('worktrees',work.resolve()));self.assertFalse(folder.exists())
+        g=(self.p.resolve()/'.git').as_posix()
+        access=lambda r:json.loads(json.loads(r.stdout)[got.index('--settings')+1])['permissions'];home=f'read_file({A.parents[1].as_posix()})'
+        self.assertEqual(access(r),{'allow':[home],'deny':[]})                      # .git stays closed unless the user asks
+        self.assertEqual(access(agy('--git')),{'allow':[home,f'write_file({g})'],'deny':[f'write_file({g}/{n})' for n in ('hooks','config','info')]})
+        self.assertNotIn('--dangerously-skip-permissions',got);self.assertNotIn('--prompt-interactive',got)
+        (self.p/'.ai/tasks').mkdir();(self.p/'.ai/tasks/x.md').write_text('do')
+        self.assertIn('.ai/tasks/x.md',json.loads(agy('--brief','.ai/tasks/x.md','--model','m').stdout)[-1])
+        (self.p.parent/'out.md').write_text('x');self.assertIn('inside the project',agy('--brief','../out.md').stderr)
+        subprocess.run(['git','-C',self.p,'-c','user.name=t','-c','user.email=t@t','commit','-q','--allow-empty','-m','x'],check=True)
+        for key,value,why in (('extensions.worktreeConfig','true','worktreeConfig is on'),('include.path','x','includes other files'),('core.hooksPath','.git/mine','core.hooksPath')):
+            subprocess.run(['git','-C',self.p,'config',key,value],check=True)
+            r=agy('--git');self.assertEqual(r.returncode,2);self.assertIn(why,r.stderr);self.assertNotIn('Traceback',r.stderr);self.assertEqual(agy().returncode,0)
+            subprocess.run(['git','-C',self.p,'config','--unset',key],check=True)
+        (self.p/'.git/modules').mkdir();self.assertIn('submodules',agy('--git').stderr);(self.p/'.git/modules').rmdir()
+        linked=self.p.parent/'linked';subprocess.run(['git','-C',self.p,'worktree','add','-q',linked],check=True)
+        self.assertIn('primary checkout',agy(cwd=linked).stderr)
+        self.assertEqual(agy('--git').returncode,0)
+        common=next((self.p/'.git/worktrees').glob('*/commondir'));old=common.read_text();common.write_text('../../evil');self.assertIn('commondir',agy().stderr);common.write_text(old)
+        (self.p/'.git/commondir').write_text('../..');self.assertIn('commondir',agy().stderr)
+    def test_antigravity_never_overwrites_a_role_file_of_the_user(self):
+        self.start();f=self.p/'.agents/agents/reviewer.md';f.parent.mkdir(parents=True);f.write_text('own')
+        self.profile['providers']=['claude','antigravity'];self.save()
+        r=self.cli('sync',ok=False);self.assertNotEqual(r.returncode,0);self.assertIn('local change, merge first .agents/agents/reviewer.md',r.stderr)
+        self.assertEqual(f.read_text(),'own');self.assertFalse(self.have('.agents/skills'))
+    def test_a_missing_role_folder_does_not_drop_its_provider(self):
+        import shutil
+        for provider,folder,name in (('codex','.codex/agents','reviewer.toml'),('antigravity','.agents/agents','reviewer.md')):
+            with self.subTest(provider=provider):
+                self.p=self.p.parent/('source-'+provider);subprocess.run(['git','init','-q',self.p],check=True)
+                self.profile['providers']=['claude',provider];self.save();self.start()
+                subprocess.run(['git','-C',self.p,'add','-A'],check=True,capture_output=True)
+                subprocess.run(['git','-C',self.p,'-c','user.name=t','-c','user.email=t@t','commit','-qm','x'],check=True)
+                clone=self.p.parent/('clone-'+provider);subprocess.run(['git','clone','-q',self.p,clone],check=True)
+                shutil.rmtree(clone/folder);p=json.loads((clone/'.ai/project.json').read_text());p['providers']=['claude'];(clone/'.ai/project.json').write_text(json.dumps(p))
+                for action in ('prepare','sync'):
+                    r=subprocess.run([sys.executable,A,action,clone],text=True,capture_output=True);self.assertEqual(r.returncode,0,r.stderr)
+                self.assertTrue((clone/folder/name).is_file());self.assertTrue((clone/'.agents/skills/crewkit-workflow/SKILL.md').is_file())
     def test_switch_profile_and_add_provider_keep_everything(self):
         self.start()
         claims=self.p/'.ai/claims';claims.mkdir(parents=True);(claims/'active.json').write_text('{"7": {"issue": 7}}')

@@ -136,7 +136,7 @@ class RegistryTest(unittest.TestCase):
         chat, window = "0f" * 4 + "-0000-4000-8000-" + "a" * 12, "local_" + "0f" * 4 + "-0000-4000-8000-" + "b" * 12
 
         def run(*args, **env):
-            clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE_", "CODEX_"))}
+            clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE_", "CODEX_", "ANTIGRAVITY_"))}
             return subprocess.run([sys.executable, self.script, *args], cwd=self.root, capture_output=True, text=True, encoding="utf-8", env={**clean, **env})
 
         def record():
@@ -154,6 +154,9 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(run("update", "claude", "7", "--answered", CODEX_THREAD_ID=chat, CLAUDE_CODE_SESSION_ID="../x").returncode, 0)
         self.assertNotIn("ask", record())
         self.assertEqual(record()["chat"], dict(app="codex", id=chat))
+        # agy started from a Claude terminal inherits Claude's variables; the inner session is the one that runs the command
+        self.assertEqual(run("update", "claude", "7", "--stage", "test", ANTIGRAVITY_ROOT_CONVERSATION_ID=chat, CLAUDE_CODE_SESSION_ID=chat).returncode, 0)
+        self.assertEqual(record()["chat"], dict(app="antigravity", id=chat))
         for bad in (("--stage", "done"), ("--ask", " "), ("--ask", "x" * 301), ("--ask", "x", "--answered")):
             self.assertNotEqual(run("update", "claude", "7", *bad).returncode, 0)
         self.assertEqual(run("transfer", "claude", "7", "--to", "codex", "--human-authorized").returncode, 0)
@@ -1281,7 +1284,7 @@ Retry policy for refunds.
         # os.environ is read only to remove GH_REPO and GH_HOST before asking gh, and set only to stop Windows from finding
         # git or gh in the current directory. The third use only notes which chat runs the command.
         self.assertEqual(source.count("os.environ"), 3)
-        self.assertIn("    env = dict(os.environ)\n    for app, key in ((\"claude\", \"CLAUDE_CODE_SESSION_ID\"), (\"codex\", \"CODEX_THREAD_ID\")):", source)
+        self.assertIn("    env = dict(os.environ)\n    for app, key in ((\"antigravity\", \"ANTIGRAVITY_ROOT_CONVERSATION_ID\"), (\"claude\", \"CLAUDE_CODE_SESSION_ID\"), (\"codex\", \"CODEX_THREAD_ID\")):", source)
         self.assertIn('os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")', source)
 
 

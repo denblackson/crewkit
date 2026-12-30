@@ -2,7 +2,7 @@
 
 Your AI crew. Your engineering workflow.
 
-Use this prompt to initialize CrewKit in any new software project with Codex or Claude Code.
+Use this prompt to initialize CrewKit in any new software project with Codex, Claude Code or Antigravity CLI.
 
 ## Initialization prompt
 

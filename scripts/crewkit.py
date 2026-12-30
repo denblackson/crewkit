@@ -43,7 +43,12 @@ def safe(p):
     return p.read_bytes() if p.exists() else None
 def scan(b):
     check(not re.search(rb'-----BEGIN [\w ]*PRIVATE KEY|gh[pousr]_[a-zA-Z0-9]{30}|AKIA[A-Z0-9]{16}|(?:sk-proj-|github_pat_)[\w-]{25}|(?i:password|api_key|secret)\s*[:=]\s*["\x27][^\s"\x27]{12,}',b),'possible secret, review manually')
-PROVIDERS=('codex','claude')
+PROVIDERS=('codex','claude','antigravity')
+DEFAULT_PROVIDERS=('codex','claude')
+SKILLS_OF={'codex':'.agents/skills','claude':'.claude/skills','antigravity':'.agents/skills'}   # Codex and Antigravity read the same folder
+AGENTS_OF={'codex':('.codex/agents','toml'),'claude':('.claude/agents','md'),'antigravity':('.agents/agents','md')}
+ROLE_TOOLS={'codex':('sandbox_mode = "read-only"',' '),'claude':('tools: Read, Grep, Glob','tools: Read, Grep, Glob, Edit, Write, Bash'),
+            'antigravity':('tools: [read_file, send_message]','tools: [read_file, edit_file, write_file, run_command, send_message]')}
 def load_profile(name,p,files=()):
     """The project owns its profile: .ai/project.json, else defaults (bootstrap writes that file as a starter)."""
     own=p/'.ai/project.json'
@@ -55,11 +60,12 @@ def source_dir(name,p):
     """A project's own skills, roles and engineering.md live in its .ai/project directory."""
     return p/'.ai/project'
 def providers_of(profile,files=()):
-    """Configured providers: the profile list (both when absent) plus any already present in the lock, so none is silently dropped."""
-    want=set(profile.get('providers') or PROVIDERS)
+    """Configured providers: the profile list (Codex and Claude when absent) plus any already present in the lock, so none is silently dropped."""
+    want=set(profile.get('providers') or DEFAULT_PROVIDERS)
     check(want<=set(PROVIDERS),'unknown provider in profile')
     for k in files:
-        if k.startswith(('.codex/','.agents/')):want.add('codex')
+        if k.startswith('.codex/'):want.add('codex')
+        if k.startswith('.agents/agents/'):want.add('antigravity')
         if k=='CLAUDE.md' or k.startswith('.claude/'):want.add('claude')
     return sorted(want)
 def with_runtime(profile,source,files=()):
@@ -118,19 +124,20 @@ for action in ['bootstrap','doctor']:
         dirs.append(d)
     for d in dirs:
         check(('name: '+d.name) in read(d/'SKILL.md').split('---',2)[1],d.name)
-        for dest in [{'codex':'.agents/skills/','claude':'.claude/skills/'}[x] for x in prov]:tree(d,dest+d.name)
+        for dest in sorted({SKILLS_OF[x] for x in prov}):tree(d,dest+'/'+d.name)
     for p in (F/'core/roles').glob('*.md'):
         n=p.stem
         if n=='first-mate':continue
         ro=n not in ('frontend','backend')
         extra=c/'roles'/p.name
         body='Follow AGENTS.md within assignment. No delegation, staging or publication. '+('Read only. ' if ro else '')+read(p)+(read(extra) if extra.exists() else '')
-        for provider,suffix in [(x,{'codex':'toml','claude':'md'}[x]) for x in prov]:
+        for provider in prov:
+            folder,suffix=AGENTS_OF[provider]
             codex=provider=='codex'
-            restriction=('sandbox_mode = "read-only"' if codex else 'tools: Read, Grep, Glob') if ro else (' ' if codex else 'tools: Read, Grep, Glob, Edit, Write, Bash')
+            restriction=ROLE_TOOLS[provider][0 if ro else 1]
             text=Template(read(F/'adapters'/provider/('role.'+suffix))).substitute(name=json.dumps(n),description=json.dumps(read(p).strip()),body=json.dumps(body,ensure_ascii=False) if codex else body,restriction=restriction)
             if codex:check(tomllib.loads(text)['developer_instructions']==body,n)
-            add(f'.{provider}/agents/{n}.{suffix}',text)
+            add(f'{folder}/{n}.{suffix}',text)
     for b in out.values():scan(b)
     add(LOCK,encode(dict(version=read(F/'VERSION').strip(),framework=revision(),project=profile.get('name') or c.name,files={k:sha(b) for k,b in out.items()})))
     return out
@@ -266,7 +273,7 @@ def installed(p,files):
     return all((b:=safe(p/k)) is not None and h in map(sha,line_endings(b)) for k,h in files.items())
 def check_key(k):
     """A managed path: on the list below and inside the project."""
-    check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
+    check(k in ('AGENTS.md','CLAUDE.md',LOCK,LEGACY_LOCK,'.claude/CLAUDE.md','.claude/rules/global-rules.md','.claude/settings.json','.ai/engineering.md','.ai/project.json','.ai/WORKFLOW.md','.ai/packet.json') or k.startswith(('.ai/scripts/','.ai/profiles/','.ai/web/','.ai/policies/','.agents/skills/','.agents/agents/','.claude/skills/','.codex/agents/','.claude/agents/')),k)
     check('..' not in Path(k).parts and ':' not in k and '\\' not in k,k)
 CORE={'AGENTS.md','.ai/engineering.md','.ai/scripts/bootstrap.py','.ai/scripts/coord.py'}
 def check_untracked(git):
@@ -318,7 +325,7 @@ def run(a):
     if a.action=='bootstrap' and not a.dry_run and not (p/'.ai/project.json').exists():write(p/'.ai/project.json',encode(default_profile(name)))
     if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p);remember_workspace(p)
     profile,source=load_profile(name,p,old.get('files',{}))
-    profile=with_runtime(profile,source,old.get('files',{}))
+    profile=with_runtime(profile,source,json.loads(lock)['files'] if lock else {})   # every key of the lock: a missing role folder must not drop its provider
     if behind:
         step=advanced(p,lock,safe(receipt),profile,c)
         check(step,'lock differs from external receipt, inspect before sync')
@@ -345,7 +352,7 @@ def run(a):
         if legacy:expected[LEGACY_LOCK]=sha(legacy)
         elif lock:expected[LOCK]=sha(lock)
         for k in expected:desired.setdefault(k,None)
-        for base in ['.agents/skills','.claude/skills','.codex/agents','.claude/agents']:
+        for base in ['.agents/skills','.claude/skills','.codex/agents','.claude/agents']+(['.agents/agents'] if 'antigravity' in profile['_providers'] else []):
             for f in (p/base).rglob('*'):
                 if f.is_file() and f.relative_to(p).as_posix() not in desired:
                     raise ValueError('unmanaged discovery file, merge first '+str(f))
@@ -401,7 +408,7 @@ def run(a):
     prune(vault)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools','dashboard'])
+    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools','dashboard','agy'])
     parser.add_argument('root')
     parser.add_argument('--project')
     parser.add_argument('--backup')
@@ -415,6 +422,9 @@ if __name__=='__main__':
     parser.add_argument('--watch',action='store_true')
     parser.add_argument('--stop',action='store_true')
     parser.add_argument('--shortcut',metavar='FOLDER')
+    parser.add_argument('--model')
+    parser.add_argument('--brief',metavar='FILE')
+    parser.add_argument('--git',action='store_true')
     args=parser.parse_args()
     if args.action=='doctor':
         import infra
@@ -425,6 +435,9 @@ if __name__=='__main__':
     if args.action=='dashboard':
         import dashboard
         sys.exit(dashboard.main(Path(args.root).resolve(),args.watch,args.open,args.stop,args.shortcut))
+    if args.action=='agy':
+        import agy
+        sys.exit(agy.main(Path(args.root).resolve(),args))
     from contextlib import ExitStack
     sys.path.insert(0,str(T))
     from coord import locked

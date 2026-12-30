@@ -18,6 +18,7 @@
     "claude": {"need": "optional", "what": "Claude Code runtime", "provider": "claude", "fallback": "use the other configured provider"},
     "codex": {"need": "optional", "what": "Codex runtime", "provider": "codex", "fallback": "use the other configured provider"},
     "pyyaml": {"need": "test", "what": "adapter parity test only", "install": {"lock": "requirements.test.lock", "venv": ".venv", "pin": "PyYAML", "size": "small"}, "fallback": "parity test is not run"},
-    "rider-mcp": {"need": "optional", "what": "IDE-backed code intelligence", "fallback": "use file and shell tools"}
+    "rider-mcp": {"need": "optional", "what": "IDE-backed code intelligence", "fallback": "use file and shell tools"},
+    "agy": {"need": "optional", "what": "Antigravity CLI runtime", "provider": "antigravity", "fallback": "use the other configured provider"}
   }
 }
