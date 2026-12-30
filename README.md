@@ -74,7 +74,7 @@ The terminal sandbox of agy blocks writes to `.git`, so without `--git` every co
 - Other files in `.git` can point Git at different settings. A misled agent could use that to run code with your rights at the next Git command outside the sandbox. The closed folders stop direct edits, not this. The command refuses to start if an earlier session left a changed `commondir` file, but it does not look for other traces, such as an unfinished rebase.
 - agy can move or delete any local branch.
 
-With or without `--git`, these steps need your approval: `coord.py worktree` and `sync`, because they write CrewKit receipts outside the project, and push and fetch, because commands have no network. In our headless runs they were blocked; the approval question itself was not tested. The sandbox is no full barrier in any mode: an agent that can edit project files can change scripts that you later run yourself. Do not use `--dangerously-skip-permissions`.
+With or without `--git`, these steps need your approval: `coord.py worktree` and `sync`, because they write CrewKit receipts outside the project, and push and fetch, because commands have no network. In our headless runs they were blocked; the approval question itself was not tested. The sandbox is no full barrier in any mode: an agent that can edit project files can change scripts that you later run yourself. Do not add `--dangerously-skip-permissions` yourself. Orca starts its agent tabs with that flag by default; see [CHAT_SETUP_GUIDE.md](CHAT_SETUP_GUIDE.md) for what this means and how to change it.
 
 Checked with agy 1.6.6 on Windows 11, in headless runs:
 
