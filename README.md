@@ -58,13 +58,13 @@ The command exits with 1 when the claims registry is missing, when a registry fi
 
 ## Merge gate
 
-`coord.py gate OWNER N --pr PR` checks the claim, that the recorded reviews cover the pull request's last commit, and that skills and at least one passed check are recorded. If they are complete it sets the commit status `crewkit/gate`. No model is called.
+`coord.py gate OWNER N --pr PR` checks the claim, that the recorded reviews cover the pull request's last commit, and that skills and at least one check that is not marked as failed are recorded. If they are complete it sets the commit status `crewkit/gate`. No model is called.
 
 To make GitHub refuse a merge without it, add `crewkit/gate` as a required status check in the ruleset of your integration branch (Settings > Rules > Rulesets). Private repositories need a GitHub plan that supports rulesets. Then the Merge button on GitHub also waits for the gate.
 
 For a pull request without a claim, such as a framework sync, tell the agent that you approve it. It then runs `coord.py gate OWNER --pr PR --human-authorized --reason TEXT`, and the reason is shown on the pull request.
 
-A refusal turns the status red, so an earlier pass on the same commit does not stay.
+When the evidence is refused, the status turns red, so an earlier pass on the same commit does not stay. A refusal because of the claim, the branch or unpushed work leaves the status as it was.
 
 Limits: the gate proves that reviews were recorded for this exact change, not that they were good, and it cannot tell which commit a test result belongs to. The status belongs to the commit, so another pull request with the same head shows it too. An agent with full access to your GitHub login could set the status itself.
 

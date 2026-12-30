@@ -1332,6 +1332,8 @@ Retry policy for refunds.
         sent = self.calls.read_text()
         self.assertIn(f"repos/owner/repo/statuses/{head}", sent)
         self.assertIn("context=crewkit/gate", sent)
+        self.assertIn("security not needed", sent)
+        self.assertIn("no sensitive code", (self.root / ".ai/claims/audit.jsonl").read_text())
         self.assertIn("state=success", sent)
         self.assertIn('"event": "gate"', (self.root / ".ai/claims/audit.jsonl").read_text())
 
@@ -1375,7 +1377,7 @@ Retry policy for refunds.
         self.refused("which domain skills")
         self.packet.update(skills=["none: fixture"], verification=["not run: no time"])
         self.refused("no check that ran and passed")
-        for bad in (dict(result="failed", log=".ai/artifacts/7/result.txt"), dict(exit_code=1, log=".ai/artifacts/7/result.txt")):
+        for bad in ("tests: failed, .ai/artifacts/7/result.txt", dict(result="failed", log=".ai/artifacts/7/result.txt"), dict(exit_code=1, log=".ai/artifacts/7/result.txt")):
             self.packet["verification"] = [bad]
             self.refused("no check that ran and passed")
         self.packet["verification"] = []
@@ -1400,6 +1402,11 @@ Retry policy for refunds.
         self.gate_pr()
         result = self.gate()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.calls.unlink()
+        run("mv", "app.py", "renamed.py")
+        run("commit", "-qm", "rename")
+        self.gate_pr()
+        self.refused("changed after the reviewer review")
 
     def test_gate_lets_documentation_skip_the_review_but_not_agent_rules(self):
         self.gate_fixture("docs/guide.md")

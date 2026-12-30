@@ -641,7 +641,7 @@ def is_documentation(files):
 def failed(check):
     """Whether an entry itself says that the check failed."""
     if not isinstance(check, dict):
-        return isinstance(check, str) and bool(re.match(r"\s*(failed|failure|error|blocked)\b", check, re.I))
+        return isinstance(check, str) and bool(re.match(r"\s*([^:]{1,100}:\s*)?(failed|failure|error|blocked)\b", check, re.I))
     codes = [check.get(k) for k in ("exit", "exit_code", "exitCode")]
     return any(isinstance(c, int) and c for c in codes) or any(failed(check.get(k)) for k in ("result", "status") if isinstance(check.get(k), str))
 
@@ -728,7 +728,7 @@ def gate(root, directory, records, args):
             raise ValueError("Commit and push the work first: the PR head must equal the clean worktree")
         try:
             notes = gate_evidence(root, record, head)
-        except ValueError:
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
             # An earlier success on this commit must not outlive a refusal.
             try:
                 mark("failure", f"Evidence for issue {args.issue} is incomplete")
@@ -738,7 +738,7 @@ def gate(root, directory, records, args):
         said = f"Review and results recorded for issue {args.issue}" + (", security not needed" if any(n.startswith("security") for n in notes) else "")
     mark("success", said)
     for note in notes:
-        print(f"note: {note}")
+        print(f"note: {note!r}")
     print(f"{GATE} passed for PR {args.pr} at {head[:12]}. A new commit needs a new gate. Merge with --match-head-commit {head}")
 
 
