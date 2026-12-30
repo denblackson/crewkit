@@ -35,6 +35,20 @@ You talk to First Mate and paste its prompt once. For a larger task it opens a s
 - The First Mate chat still grows slowly. First Mate suggests a compact between tasks and names what it should keep.
 - If your provider cannot start chats, First Mate gives you the Task chat brief and, when routing is enabled, the eligible model and effort to select before sending it. You can also explicitly ask First Mate to keep the assignment in the current chat.
 
+### The same chats in Antigravity CLI
+
+Enable the provider first and read its limits: see Antigravity CLI in [README.md](README.md). Run these commands from the root of the primary checkout. `$f` is the path of your framework checkout.
+
+~~~powershell
+python "$f/scripts/crewkit.py" agy .
+python "$f/scripts/crewkit.py" agy . --brief .ai/tasks/my-task.md
+~~~
+
+- First Mate: run the first command and paste the First Mate prompt once.
+- Task chat: agy does not open one by itself. First Mate saves the brief in `.ai/tasks` and gives you the second command. Run it in a new terminal; the chat starts on the brief.
+- Commits: agy needs your approval for each commit and branch change. Add `--git` to the command if you want it to do them itself and accept the risk that the README describes.
+- Push, fetch, `coord.py worktree` and `sync` need your approval in both modes.
+
 ## Reports between chats
 
 In Multi AI mode send one notice to First Mate for one final report after all agreed work is complete. Follow .ai/WORKFLOW.md for escalation, retry and silent processing. In Single AI mode keep evidence in the task packet.
