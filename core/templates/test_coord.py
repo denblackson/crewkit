@@ -1438,6 +1438,20 @@ Retry policy for refunds.
         self.assertIn(f"statuses/{head}", sent)
         self.assertIn("state=failure", sent)
 
+    def test_gate_does_nothing_when_the_project_turned_it_off(self):
+        self.gate_fixture()
+        home = self.base / "projects"
+        subprocess.run(["git", "config", "crewkit.workspace", str(home.resolve())], cwd=self.root, check=True)
+        folder = Path(json.loads(self.command("workspace", "temp").stdout)["path"]).parent
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "settings.json").write_text('{"merge_gate": false}')
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("is off for this project", result.stdout)
+        self.assertFalse(self.calls.exists())
+        (folder / "settings.json").write_text('{"merge_gate": true}')
+        self.assertIn("passed", self.gate().stdout)
+
     def test_gate_records_no_pass_when_github_refuses_the_status(self):
         self.gate_fixture()
         stub = self.base / "gh.py"

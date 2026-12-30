@@ -409,8 +409,9 @@ def run(a):
     prune(vault)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools','dashboard','agy'])
+    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools','dashboard','agy','gate'])
     parser.add_argument('root')
+    parser.add_argument('state',nargs='?',choices=['on','off','apply','status'],help='gate only')
     parser.add_argument('--project')
     parser.add_argument('--backup')
     parser.add_argument('--dry-run',action='store_true')
@@ -427,6 +428,10 @@ if __name__=='__main__':
     parser.add_argument('--brief',metavar='FILE')
     parser.add_argument('--git',action='store_true')
     args=parser.parse_args()
+    if args.state and args.action!='gate':parser.error(f'{args.state} belongs to the gate action')
+    if args.action=='gate':
+        import gate
+        sys.exit(gate.main(Path(args.root).resolve(),args.state or 'status',args.dry_run))
     if args.action=='doctor':
         import infra
         sys.exit(infra.main(Path(args.root).resolve(),args.project,args.deep,args.json,args.workflow))

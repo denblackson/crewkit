@@ -232,6 +232,23 @@ def workspace_category(root, kind):
     return workspace / project_id(root) / kind
 
 
+def gate_settings_file(root):
+    """The local settings of this project, next to its worktrees. They need a permanent folder, not the temporary default."""
+    if not gitc(root, "config", "--local", "--get", "crewkit.workspace")[1]:
+        raise ValueError("Set the project folder first: git config --local crewkit.workspace ABSOLUTE_PATH")
+    return workspace_category(root, "temp").parent / "settings.json"
+
+
+def gate_setting(root):
+    """merge_gate of the project settings: True, False, or None when it is not set."""
+    path = gate_settings_file(root)
+    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    value = data.get("merge_gate") if isinstance(data, dict) else "invalid"
+    if value is not None and not isinstance(value, bool):
+        raise ValueError(f"merge_gate in {path} must be true or false")
+    return value
+
+
 def workspace_task(root, kind, task):
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,95}", task):
         raise ValueError("Use a lowercase task slug of up to 96 characters")
@@ -706,6 +723,9 @@ def gate(root, directory, records, args):
               human_authorized=args.human_authorized, reason=args.reason[:500], notes=notes)
 
     notes = []
+    if gitc(root, "config", "--local", "--get", "crewkit.workspace")[1] and gate_setting(root) is False:
+        print("The merge gate is off for this project: nothing to record. If GitHub still asks for it, tell the user to run crewkit.py gate PROJECT apply")
+        return
     if not args.pr.isdecimal() or int(args.pr) < 1:
         raise ValueError("Use the numeric PR reference in this repository")
     info = pr_info(root, args.pr)
