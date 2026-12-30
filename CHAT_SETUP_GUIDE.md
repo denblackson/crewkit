@@ -66,13 +66,13 @@ By default Orca starts its agents with full access and without permission prompt
 
 The model menu of an Orca chat also lists the other agents, so the work can go on in the same chat.
 
-1. Wait until the current agent has stopped.
+1. Wait until the current agent has stopped and none of its commands or subagents is running.
 2. Open the model menu and pick another agent, its model and its effort. The recommended models are in `.ai/policies/routing.md`.
 3. In a task chat write "Continue". AGENTS.md tells the new agent to check the task packet, the reservation and Git before any edit. In a First Mate chat paste the First Mate prompt again.
 
 Orca passes the earlier conversation to the new agent, but in some cases only a recent part of it. Check the new agent's summary of what is done before it goes on. If it edits files without such a check, stop it and write: "Follow Recovery in .ai/WORKFLOW.md first."
 
-If the menu cannot switch the agent, open a new tab and write: "Act as First Mate for this one task and start no other task chat. Continue issue NUMBER. The previous chat has stopped, and I authorize you to take over its reservation." Do not use the old chat for that task again.
+If the menu cannot switch the agent, open a new tab and write: "Act as First Mate for this one task and start no other task chat. Continue issue NUMBER. The previous chat has stopped, and I authorize you to take over its reservation." The takeover is refused for two minutes after the last change in the task worktree. Do not use the old chat for that task again.
 
 We have not yet tested a switch in the middle of a task.
 

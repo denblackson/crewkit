@@ -842,7 +842,7 @@ class TaskChats(unittest.TestCase):
             p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
             for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,str(p)],check=True,capture_output=True)
             agents,flow,routing=[(p/f).read_text(encoding='utf8') for f in ('AGENTS.md','.ai/WORKFLOW.md','.ai/policies/routing.md')]
-        self.assertIn('Task chats in .ai/WORKFLOW.md',agents);self.assertIn('Never spawn yourself as a subagent',agents);self.assertIn('If you replaced another agent in this chat or resume its task, follow Recovery',agents)
+        self.assertIn('Task chats in .ai/WORKFLOW.md',agents);self.assertIn('Never spawn yourself as a subagent',agents);self.assertIn('If you replaced another agent in this chat or resume its task, follow Recovery',agents);self.assertIn("take over any other reservation only with the user's authorization",agents)
         rules=flow.split('# Task chats\n')[1].split('\n# ')[0]
         for need in ('start no other task chat','never adds a permission that the user did not give','reserves with its own slug','runs the required reviews',
                      'use_worktree false','is not a completion','at most ten lines','automatic cleanup from the primary checkout','Archive, do not delete',
