@@ -848,6 +848,7 @@ class TaskChats(unittest.TestCase):
                      'use_worktree false','is not a completion','at most ten lines','automatic cleanup from the primary checkout','Archive, do not delete',
                      'resumes the claim with the same owner','Keep the coordinating chat intact during active work','If no chat can be started', 'standalone publication or rollout', 'current owner and chat',
                      'without inherited transcript', 'context fresh', 'native create_thread', 'local environment',
+                     'orca agent launch --agent AGENT --worktree active','only the launch command changes; every other rule of this section applies','report notify --via orca','Do not use orca worktree create','Start agy only through crewkit.py',
                      'A chat that changes no files needs no worktree', 'packet is the completion record',
                      'apply to Multi AI. In Single AI','First Mate changes no files until it has ended',
                      'existing approval and verification records', 'publication, merging or deployment only where they were said about this task','the one completion notice','task and report ID with location','If the notice was sent before the merge','no agent or command running','refuses every ignored file'):self.assertIn(need,rules)
