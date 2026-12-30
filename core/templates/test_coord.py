@@ -1323,7 +1323,7 @@ Retry policy for refunds.
         result = self.gate(*args)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(text, result.stderr)
-        self.assertFalse(self.calls.exists(), "a refused gate must not mark the PR")
+        self.assertNotIn("state=success", self.calls.read_text() if self.calls.exists() else "", "a refused gate must not pass the PR")
 
     def test_gate_marks_the_reviewed_head_of_the_pr(self):
         head = self.gate_fixture()
@@ -1357,11 +1357,15 @@ Retry policy for refunds.
         for reviewer, text in ((None, "reviews.reviewer is missing"), ("not needed: small", "only when the change is documentation"),
                                (dict(good, verdict="request changes"), "verdict is not"), (dict(good, verdict="approve after fixes"), "verdict is not"),
                                (dict(good, result="looked fine"), "does not name a stored file"),
-                               (dict(good, commit="f" * 40), "is not a commit"), (dict(good, commit="--help"), "is not a commit")):
+                               (dict(good, commit="f" * 40), "is not the full SHA"), (dict(good, commit="--help"), "is not the full SHA"),
+                               (dict(good, commit=good["commit"][:12]), "is not the full SHA"), ("not needed: REASON", "is missing"),
+                               (dict(good, verdict="approve" + " " * 500_000 + "x"), "verdict is not")):
             self.packet["reviews"]["reviewer"] = reviewer
             self.refused(text)
         self.packet["reviews"] = dict(reviewer=good)
         self.refused("reviews.security is missing")
+        self.packet["reviews"] = dict(reviewer=good, security=dict(good, verdict="request changes"))
+        self.refused("reviews.security.verdict")
         self.packet["reviews"] = []
         self.refused("reviews.reviewer is missing")
 
@@ -1370,7 +1374,10 @@ Retry policy for refunds.
         self.packet["skills"] = []
         self.refused("which domain skills")
         self.packet.update(skills=["none: fixture"], verification=["not run: no time"])
-        self.refused("no check that ran")
+        self.refused("no check that ran and passed")
+        for bad in (dict(result="failed", log=".ai/artifacts/7/result.txt"), dict(exit_code=1, log=".ai/artifacts/7/result.txt")):
+            self.packet["verification"] = [bad]
+            self.refused("no check that ran and passed")
         self.packet["verification"] = []
         self.refused("verification is empty")
 
@@ -1400,9 +1407,48 @@ Retry policy for refunds.
         self.packet["verification"] = ["not run: documentation only"]
         self.assertEqual(self.gate().returncode, 0)
         self.calls.unlink()
-        for name in ("docs/AGENTS.md", ".github/notes.md", "docs/run.sh"):
+        for name in ("docs/AGENTS.md", ".github/notes.md", "docs/run.sh", "core/policies/delivery.md"):
             self.gate_commit(name, "x\n")
             self.refused("only when the change is documentation")
+
+    def test_gate_does_not_take_a_link_for_documentation(self):
+        self.gate_fixture("docs/guide.md")
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.wt, input="../app.py", capture_output=True, text=True, check=True).stdout.strip()
+        for args in (["update-index", "--add", "--cacheinfo", f"120000,{blob},docs/link.md"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"],
+                     ["checkout", "-q", "--", "."]):
+            subprocess.run(["git", *args], cwd=self.wt, check=True, capture_output=True)
+        self.gate_pr()
+        self.packet["reviews"] = dict(reviewer="not needed: a link", security="not needed: documentation")
+        self.refused("only when the change is documentation")
+
+    def test_gate_turns_an_earlier_pass_red_when_the_review_is_withdrawn(self):
+        head = self.gate_fixture()
+        self.assertEqual(self.gate().returncode, 0)
+        self.calls.unlink()
+        self.packet["reviews"]["reviewer"]["verdict"] = "request changes"
+        self.refused("verdict is not")
+        sent = self.calls.read_text()
+        self.assertIn(f"statuses/{head}", sent)
+        self.assertIn("state=failure", sent)
+
+    def test_gate_records_no_pass_when_github_refuses_the_status(self):
+        self.gate_fixture()
+        stub = self.base / "gh.py"
+        stub.write_text(stub.read_text().replace("if 'api' in sys.argv: ", "if 'api' in sys.argv: sys.exit(1);"))
+        self.assertNotEqual(self.gate().returncode, 0)
+        log = self.root / ".ai/claims/audit.jsonl"
+        self.assertNotIn('"event": "gate"', log.read_text() if log.exists() else "")
+
+    def test_gate_refuses_another_owner_and_a_deletion_after_the_review(self):
+        self.gate_fixture()
+        other = self.command("gate", "claude", "7", "--pr", "5")
+        self.assertIn("No matching reservation", other.stderr)
+        self.gate_commit("extra.py", "x\n")
+        self.packet["reviews"]["reviewer"]["commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.wt, text=True).strip()
+        for args in (["rm", "-q", "extra.py"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"]):
+            subprocess.run(["git", *args], cwd=self.wt, check=True, capture_output=True)
+        self.gate_pr()
+        self.refused("extra.py")
 
     def test_gate_with_the_users_word_needs_a_reason_and_records_it(self):
         head = self.gate_fixture()

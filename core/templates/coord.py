@@ -616,18 +616,34 @@ def packet_check(root, record):
 
 GATE = "crewkit/gate"
 VERDICT = re.compile(r"\s*(approved?|pass(ed)?)(\s+with\s+(notes|comments))?\s*\.?\s*", re.I)
-NOT_NEEDED = re.compile(r"\s*not needed\s*:\s*\w", re.I)
-# Markdown that steers agents is configuration, not documentation, so it never skips the review.
+NOT_NEEDED = re.compile(r"\s*not needed\s*:\s*(?!reason\W*$)\w", re.I)      # the REASON of the sample is no reason
+# Documentation is Markdown in docs/ and the root README. Files that steer agents are configuration wherever they are.
+DOCS = re.compile(r"(docs/.+|README)\.md", re.I)
 STEERING = re.compile(r"(^|/)(\.[^/]+/|(AGENTS|CLAUDE|GEMINI|SKILL)(\.[^/]*)?\.md$)", re.I)
 
 
 def changes(wt, base, commit):
     """Every path a commit changes against the base branch, with modes and exact content on both sides."""
-    code, out = gitc(wt, "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}...{commit}", "--")
-    if code:
+    r = subprocess.run(["git", "--no-replace-objects", "-C", str(wt), "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}...{commit}", "--"],
+                       capture_output=True, timeout=60)
+    if r.returncode:
         raise ValueError(f"Git cannot compare {commit[:12]} with {base}. Fetch, then retry")
-    parts = out.split("\0")
+    parts = r.stdout.decode("utf-8", "surrogateescape").split("\0")       # bytes, so that no name is folded into another
     return dict(zip(parts[1::2], parts[0::2]))
+
+
+def is_documentation(files):
+    """Only plain documentation files: a link or a submodule can carry the same name."""
+    return bool(files) and all(DOCS.fullmatch(name) and not STEERING.search(name) and {*entry.lstrip(":").split()[:2]} <= {"000000", "100644"}
+                               for name, entry in files.items())
+
+
+def failed(check):
+    """Whether an entry itself says that the check failed."""
+    if not isinstance(check, dict):
+        return isinstance(check, str) and bool(re.match(r"\s*(failed|failure|error|blocked)\b", check, re.I))
+    codes = [check.get(k) for k in ("exit", "exit_code", "exitCode")]
+    return any(isinstance(c, int) and c for c in codes) or any(failed(check.get(k)) for k in ("result", "status") if isinstance(check.get(k), str))
 
 
 def review_problem(name, entry, wt, base, head, roots, docs_only):
@@ -638,22 +654,58 @@ def review_problem(name, entry, wt, base, head, roots, docs_only):
         return "the reviewer can be 'not needed: REASON' only when the change is documentation"
     if not isinstance(entry, dict):
         return f"reviews.{name} is missing"
-    if not isinstance(entry.get("verdict"), str) or not VERDICT.fullmatch(entry["verdict"]):
+    if not isinstance(entry.get("verdict"), str) or len(entry["verdict"]) > 100 or not VERDICT.fullmatch(entry["verdict"]):
         return f"reviews.{name}.verdict is not 'approve' or 'approve with notes'"
     if not stored_result(entry.get("result"), roots):
         return f"reviews.{name}.result does not name a stored file in .ai/artifacts"
     reviewed = entry.get("commit")
-    if not isinstance(reviewed, str) or not re.fullmatch(r"[0-9a-f]{7,64}", reviewed) or gitc(wt, "cat-file", "-e", reviewed + "^{commit}")[0]:
-        return f"reviews.{name}.commit is not a commit of this repository"
+    if not isinstance(reviewed, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", reviewed) or gitc(wt, "cat-file", "-e", reviewed + "^{commit}")[0]:
+        return f"reviews.{name}.commit is not the full SHA of a commit in this repository"
     before, after = changes(wt, base, reviewed), changes(wt, base, head)
     moved = sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))
     if moved:
-        return f"{len(moved)} file(s) changed after the {name} review of {reviewed[:12]}, for example {moved[0]!r}: ask the same reviewer to recheck them"
+        return f"{len(moved)} file(s) changed after the {name} review of {reviewed[:12]}, for example {moved[0]!r}: ask the same reviewer to recheck them. If only the base moved, fetch it first"
     return None
+
+
+def gate_evidence(root, record, head):
+    """Refuse unless the packet's skills, results and reviews cover this commit. Returns what the caller must be told."""
+    wt = Path(record["worktree"])
+    latest = latest_packet(root, record)
+    if not latest or not isinstance(latest[2], dict):
+        raise ValueError(f"No readable task packet for issue #{record['issue']} in .ai/tasks")
+    _, path, data = latest
+    packet_check(root, record)
+    base = str(profile(root)["base"])
+    if base.startswith("-"):
+        raise ValueError("Configure a verified base")
+    roots, files = [root, wt], changes(wt, base, head)
+    docs_only, ran = is_documentation(files), [c for c in data["verification"] if not skipped(c)]
+    reviews = data.get("reviews") if isinstance(data.get("reviews"), dict) else {}
+    problems = [review_problem(n, reviews.get(n), wt, base, head, roots, docs_only) for n in ("reviewer", "security")]
+    if not files:
+        problems.append("the PR changes nothing")
+    if not skills_recorded(data.get("skills")):
+        problems.append("skills does not say which domain skills were loaded")
+    if not docs_only and all(failed(c) for c in ran):
+        problems.append("verification has no check that ran and passed")
+    problems = [p for p in problems if p]
+    if problems:
+        raise ValueError(f"Not ready to merge: {'; '.join(problems)}. Fix the work or {path.as_posix()!r}, then rerun gate")
+    notes = [f"{n} {' '.join(reviews[n].split())[:200]}" for n in ("reviewer", "security") if isinstance(reviews[n], str)]
+    return notes + [f"recorded as failed: {' '.join(strings(c))[:120]}" for c in ran if failed(c)][:5]
 
 
 def gate(root, directory, records, args):
     """Mark the head commit of a pull request as ready to merge, only with a claim, reviews and results that cover it."""
+    def mark(state, said):
+        repo = valid_repo(profile(root)["repository"])
+        subprocess.run([*GH, "api", "--method", "POST", f"repos/{repo}/statuses/{head}", "-f", f"state={state}", "-f", f"context={GATE}",
+                        "-f", f"description={said[:140]}", "--silent"], cwd=root, check=True, timeout=30, env=gh_env())
+        audit(directory, event="gate", state=state, pr=int(args.pr), head=head, agent=args.agent, issue=args.issue,
+              human_authorized=args.human_authorized, reason=args.reason[:500], notes=notes)
+
+    notes = []
     if not args.pr.isdecimal() or int(args.pr) < 1:
         raise ValueError("Use the numeric PR reference in this repository")
     info = pr_info(root, args.pr)
@@ -674,32 +726,19 @@ def gate(root, directory, records, args):
             raise ValueError("The PR, the claim and the worktree are not on the same branch")
         if state["dirty"] or gitc(wt, "rev-parse", "HEAD")[1] != head:
             raise ValueError("Commit and push the work first: the PR head must equal the clean worktree")
-        latest = latest_packet(root, record)
-        data = latest[2] if latest else None
-        if not isinstance(data, dict):
-            raise ValueError(f"No readable task packet for issue #{args.issue} in .ai/tasks")
-        packet_check(root, record)
-        base = str(profile(root)["base"])
-        if base.startswith("-"):
-            raise ValueError("Configure a verified base")
-        roots, files = [root, wt], changes(wt, base, head)
-        docs_only = bool(files) and all(f.lower().endswith(".md") and not STEERING.search(f) for f in files)
-        reviews = data.get("reviews") if isinstance(data.get("reviews"), dict) else {}
-        problems = [review_problem(n, reviews.get(n), wt, base, head, roots, docs_only) for n in ("reviewer", "security")]
-        if not files:
-            problems.append("the PR changes nothing")
-        if not skills_recorded(data.get("skills")):
-            problems.append("skills does not say which domain skills were loaded")
-        if not docs_only and all(skipped(c) for c in data["verification"]):
-            problems.append("verification has no check that ran")
-        problems = [p for p in problems if p]
-        if problems:
-            raise ValueError("Not ready to merge: " + "; ".join(problems) + ". Fix the work or the task packet, then rerun gate")
-        said = f"Review and results recorded for issue {args.issue}"
-    repo = valid_repo(profile(root)["repository"])
-    audit(directory, event="gate", pr=int(args.pr), head=head, agent=args.agent, issue=args.issue, human_authorized=args.human_authorized, reason=args.reason[:500])
-    subprocess.run([*GH, "api", "--method", "POST", f"repos/{repo}/statuses/{head}", "-f", "state=success", "-f", f"context={GATE}",
-                    "-f", f"description={said[:140]}", "--silent"], cwd=root, check=True, timeout=30, env=gh_env())
+        try:
+            notes = gate_evidence(root, record, head)
+        except ValueError:
+            # An earlier success on this commit must not outlive a refusal.
+            try:
+                mark("failure", f"Evidence for issue {args.issue} is incomplete")
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"warning: the refusal could not be shown on the PR, an older pass may still be there: {error}", file=sys.stderr)
+            raise
+        said = f"Review and results recorded for issue {args.issue}" + (", security not needed" if any(n.startswith("security") for n in notes) else "")
+    mark("success", said)
+    for note in notes:
+        print(f"note: {note}")
     print(f"{GATE} passed for PR {args.pr} at {head[:12]}. A new commit needs a new gate. Merge with --match-head-commit {head}")
 
 
@@ -1106,7 +1145,7 @@ def main():
     p.add_argument("issue", type=int, nargs="?")
     p.add_argument("--pr", required=True)
     p.add_argument("--human-authorized", action="store_true", help="The user approved this PR without the recorded evidence, for example a framework sync")
-    p.add_argument("--reason", default="")
+    p.add_argument("--reason", default="", help="Shown on the pull request")
     for action in ("reserve", "update", "release", "worktree", "cleanup", "transfer"):
         p = commands.add_parser(action)
         p.add_argument("agent")
