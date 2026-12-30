@@ -109,6 +109,7 @@ class Suite(unittest.TestCase):
                          {p.stem for p in claude_roles.glob('*.md')})
         self.assertIn('.codex/agents/<role>.toml', routing)
         self.assertIn('.claude/agents/<role>.md', routing)
+        self.assertIn('.agents/agents/<role>.md', routing)
         for path in codex_roles.glob('*.toml'):
             with self.subTest(role=path.stem):
                 codex = path.read_text(encoding='utf8')
@@ -276,7 +277,28 @@ class Profiles(unittest.TestCase):
         self.assertNotIn('FAIL',self.cli('doctor').stdout.replace('FAIL 0',''))
         self.profile['providers']=['codex','claude'];self.save();self.cli('sync');self.assertTrue(self.have('.agents/agents/reviewer.md'))   # never dropped silently
         f=self.p/'.agents/agents/reviewer.md';f.write_text(f.read_text(encoding='utf8').replace('[read_file,','[read_file, run_command,'),encoding='utf8')
-        d=self.cli('doctor',ok=False);self.assertRegex(d.stdout,r'AG02[^\n]*reviewer|reviewer[^\n]*AG02')
+        d=self.cli('doctor',ok=False);self.assertRegex(d.stdout,r'FAIL\] AG02[^\n]*reviewer')
+        f.write_text(f.read_text(encoding='utf8').replace('[read_file, run_command,','[read_file,')+'Extra rule.',encoding='utf8')
+        self.assertRegex(self.cli('doctor',ok=False).stdout,r'FAIL\] AG03[^\n]*reviewer')
+        f.unlink();self.assertRegex(self.cli('doctor',ok=False).stdout,r'FAIL\] AG01[^\n]*reviewer')
+    def test_antigravity_never_overwrites_a_role_file_of_the_user(self):
+        self.start();f=self.p/'.agents/agents/reviewer.md';f.parent.mkdir(parents=True);f.write_text('own')
+        self.profile['providers']=['claude','antigravity'];self.save()
+        r=self.cli('sync',ok=False);self.assertNotEqual(r.returncode,0);self.assertIn('local change, merge first .agents/agents/reviewer.md',r.stderr)
+        self.assertEqual(f.read_text(),'own');self.assertFalse(self.have('.agents/skills'))
+    def test_a_missing_role_folder_does_not_drop_its_provider(self):
+        import shutil
+        for provider,folder,name in (('codex','.codex/agents','reviewer.toml'),('antigravity','.agents/agents','reviewer.md')):
+            with self.subTest(provider=provider):
+                self.p=self.p.parent/('source-'+provider);subprocess.run(['git','init','-q',self.p],check=True)
+                self.profile['providers']=['claude',provider];self.save();self.start()
+                subprocess.run(['git','-C',self.p,'add','-A'],check=True,capture_output=True)
+                subprocess.run(['git','-C',self.p,'-c','user.name=t','-c','user.email=t@t','commit','-qm','x'],check=True)
+                clone=self.p.parent/('clone-'+provider);subprocess.run(['git','clone','-q',self.p,clone],check=True)
+                shutil.rmtree(clone/folder);p=json.loads((clone/'.ai/project.json').read_text());p['providers']=['claude'];(clone/'.ai/project.json').write_text(json.dumps(p))
+                for action in ('prepare','sync'):
+                    r=subprocess.run([sys.executable,A,action,clone],text=True,capture_output=True);self.assertEqual(r.returncode,0,r.stderr)
+                self.assertTrue((clone/folder/name).is_file());self.assertTrue((clone/'.agents/skills/crewkit-workflow/SKILL.md').is_file())
     def test_switch_profile_and_add_provider_keep_everything(self):
         self.start()
         claims=self.p/'.ai/claims';claims.mkdir(parents=True);(claims/'active.json').write_text('{"7": {"issue": 7}}')

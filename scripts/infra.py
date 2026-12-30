@@ -152,7 +152,6 @@ def check_skills(r,p,profile,gov,reg,tracked=None):
 def check_agents(r,p,prov,tracked=None):
     roles=[x.stem for x in (F/'core/roles').glob('*.md') if x.stem!='first-mate' and (tracked is None or any(f'{d}/{x.stem}.{e}' in tracked for d,e in crewkit.AGENTS_OF.values()))]
     missing,perm,drift,badfmt=[],[],[],[]
-    if tracked is not None and not any(k.startswith('.agents/agents/') for k in tracked):prov=[x for x in prov if x!='antigravity']   # sync has not added it yet, LK03 reports that
     several=len(prov)>1
     for n in roles:
         at={x:p/crewkit.AGENTS_OF[x][0]/f'{n}.{crewkit.AGENTS_OF[x][1]}' for x in prov}
@@ -171,7 +170,7 @@ def check_agents(r,p,prov,tracked=None):
             read,write=({'Read','Grep','Glob'},{'Edit','Write'}) if x=='claude' else ({'read_file','send_message'},{'edit_file','write_file'})
             tools={v.strip() for v in m.get('tools','').strip('[]').split(',') if v.strip()}
             if ((ro and tools!=read) or (not ro and not write<=tools)) and n not in perm:perm.append(n)
-    extra=[f.name for d,e in (crewkit.AGENTS_OF[x] for x in prov) for f in (p/d).glob('*.'+e) if f.stem not in roles]
+    extra=[f.name for x,(d,e) in crewkit.AGENTS_OF.items() if x!='antigravity' or x in prov for f in (p/d).glob('*.'+e) if f.stem not in roles]
     label=' and '.join(x.capitalize() for x in prov)
     r.add('AG01','agents',FAIL if missing or badfmt else PASS,f'all roles have valid {label} definitions' if not (missing or badfmt) else f'missing adapters: {short(missing)}; invalid: {short(badfmt)}',f'every role has valid {label} definitions',f'{len(missing)} missing, {len(badfmt)} invalid','Run sync to regenerate the agent files.')
     r.add('AG02','agents',FAIL if perm else PASS,'permissions differ from the role contract: '+short(perm) if perm else 'read-only roles are read-only, writers can edit','explorer, architect, reviewer, security read-only; backend, frontend can edit',f'{len(perm)} wrong','Restore the agent files and sync.')

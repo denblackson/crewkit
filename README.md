@@ -58,15 +58,15 @@ The command exits with 1 when the claims registry is missing, when a registry fi
 
 ## Antigravity CLI
 
-Add `"antigravity"` to `providers` in `.ai/project.json` and run `sync`. It is off by default. Antigravity reads `AGENTS.md` and `.agents/skills` as Codex does; the adapter adds the roles in `.agents/agents`. Start it from the primary checkout and open the projects folder too, because task worktrees live there:
+Add `"antigravity"` to `providers` in `.ai/project.json` and run `sync`. It is off by default. Antigravity reads `AGENTS.md` and `.agents/skills` as Codex does; the adapter adds the roles in `.agents/agents`. Start it from the primary checkout and add the folder that holds the task worktrees of this project; `python .ai/scripts/coord.py workspace worktrees` prints it. Do not add the whole projects folder: commands could then change the files of your other projects.
 
 ~~~powershell
-agy --model gemini-4-neon-medium --add-dir "<path to the CrewKit projects folder>"
+agy --model gemini-4-neon-medium --add-dir "<path printed by coord.py>"
 ~~~
 
 Checked with agy 1.6.6 on Windows 11:
 
-- `explorer`, `architect`, `reviewer` and `security` get `read_file` and `send_message` only. They cannot write or run commands. They also cannot search or list folders, so First Mate passes the diff, the exact paths and the search results.
+- `explorer`, `architect`, `reviewer` and `security` get `read_file` and `send_message`; agy itself adds `manage_task`, which lists and controls background tasks that are already running. In our runs these roles could not write a file or start a command. They also cannot search or list folders, so First Mate passes the diff, the exact paths and the search results.
 - The terminal sandbox lets commands write to the project and to added folders. It blocks writes to `.git`, so branches, worktrees and commits need your approval in an interactive session. A headless run (`agy -p`) cannot ask, so do not use it for work that changes Git. Do not use `--dangerously-skip-permissions` to get around this.
 - A role inherits the model of its session. Choose the session model by the hardest gate the task needs.
 

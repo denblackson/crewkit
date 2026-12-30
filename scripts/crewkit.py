@@ -325,7 +325,7 @@ def run(a):
     if a.action=='bootstrap' and not a.dry_run and not (p/'.ai/project.json').exists():write(p/'.ai/project.json',encode(default_profile(name)))
     if a.action in ('bootstrap','sync') and not a.dry_run:remember_home(p);remember_workspace(p)
     profile,source=load_profile(name,p,old.get('files',{}))
-    profile=with_runtime(profile,source,old.get('files',{}))
+    profile=with_runtime(profile,source,json.loads(lock)['files'] if lock else {})   # every key of the lock: a missing role folder must not drop its provider
     if behind:
         step=advanced(p,lock,safe(receipt),profile,c)
         check(step,'lock differs from external receipt, inspect before sync')
