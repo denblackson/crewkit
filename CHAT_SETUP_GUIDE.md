@@ -58,7 +58,9 @@ python "$f/scripts/crewkit.py" agy . --git --brief .ai/tasks/my-task.md
 3. Give First Mate a task. For a larger one it opens a second tab in the same workspace, where the work and its questions happen. The worktree comes from CrewKit, and Orca lists it as well.
 4. When the task is merged and cleaned up, First Mate gets a short result. Close the task tab yourself: Orca has no command for that.
 
-Use the new worktree button of Orca only for work outside CrewKit. Such a worktree has no reservation and lies in Orca's own folder. An agy tab that you open in Orca directly does not have the access CrewKit needs; run the `crewkit.py agy` command from the section above in an Orca terminal instead.
+Use the new worktree button of Orca only for work outside CrewKit. Such a worktree has no reservation and lies in Orca's own folder. An Antigravity tab works like the others: the project rules, the CrewKit scripts, Git, the network and the `orca` command are all available in it.
+
+By default Orca starts its agents with full access and without permission prompts. CrewKit tells an agent to ask you before it pushes, merges or deletes, but nothing enforces that. Choose a more careful mode for each agent in Orca under Settings > Agents if you want prompts; we have not tested the other modes. For Antigravity you can also run the `crewkit.py agy` command from the section above in an Orca terminal. Its sandbox keeps commands inside the project, and it also blocks the network and the `orca` command, so task chats do not open by themselves there.
 
 ## Reports between chats
 
