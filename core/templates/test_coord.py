@@ -136,7 +136,7 @@ class RegistryTest(unittest.TestCase):
         chat, window = "0f" * 4 + "-0000-4000-8000-" + "a" * 12, "local_" + "0f" * 4 + "-0000-4000-8000-" + "b" * 12
 
         def run(*args, **env):
-            clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE_", "CODEX_"))}
+            clean = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_CODE_", "CODEX_", "ANTIGRAVITY_"))}
             return subprocess.run([sys.executable, self.script, *args], cwd=self.root, capture_output=True, text=True, encoding="utf-8", env={**clean, **env})
 
         def record():
