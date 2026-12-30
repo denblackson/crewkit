@@ -49,6 +49,17 @@ python "$f/scripts/crewkit.py" agy . --git --brief .ai/tasks/my-task.md
 - Commits: with `--git` agy makes commits and branch changes itself. Read the risk in the README first. Leave `--git` out to approve each of them, or if the command refuses it for your repository.
 - Push, fetch, `coord.py worktree` and `sync` need your approval in both modes.
 
+### The same chats in Orca
+
+[Orca](https://github.com/stablyai/orca) is a desktop app that runs the command-line versions of Claude Code, Codex and Antigravity. Claude Code needs no extra setup. Antigravity must be enabled in the project first, as in the section above. Task chats were tested with Claude Code on Windows; Codex tabs were not tested yet.
+
+1. Add your project folder to Orca and open its primary checkout, not a new Orca worktree.
+2. Open a new agent tab there and paste the First Mate prompt once.
+3. Give First Mate a task. For a larger one it opens a second tab in the same workspace, where the work and its questions happen. The worktree comes from CrewKit, and Orca lists it as well.
+4. When the task is merged and cleaned up, First Mate gets a short result. Close the task tab yourself: Orca has no command for that.
+
+Use the new worktree button of Orca only for work outside CrewKit. Such a worktree has no reservation and lies in Orca's own folder. An agy tab that you open in Orca directly does not have the access CrewKit needs; run the `crewkit.py agy` command from the section above in an Orca terminal instead.
+
 ## Reports between chats
 
 In Multi AI mode send one notice to First Mate for one final report after all agreed work is complete. Follow .ai/WORKFLOW.md for escalation, retry and silent processing. In Single AI mode keep evidence in the task packet.
