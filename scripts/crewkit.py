@@ -408,7 +408,7 @@ def run(a):
     prune(vault)
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools','dashboard'])
+    parser.add_argument('action',choices=['prepare','bootstrap','adopt','sync','update','rollback','doctor','tools','dashboard','agy'])
     parser.add_argument('root')
     parser.add_argument('--project')
     parser.add_argument('--backup')
@@ -422,6 +422,8 @@ if __name__=='__main__':
     parser.add_argument('--watch',action='store_true')
     parser.add_argument('--stop',action='store_true')
     parser.add_argument('--shortcut',metavar='FOLDER')
+    parser.add_argument('--model')
+    parser.add_argument('--brief',metavar='FILE')
     args=parser.parse_args()
     if args.action=='doctor':
         import infra
@@ -432,6 +434,9 @@ if __name__=='__main__':
     if args.action=='dashboard':
         import dashboard
         sys.exit(dashboard.main(Path(args.root).resolve(),args.watch,args.open,args.stop,args.shortcut))
+    if args.action=='agy':
+        import agy
+        sys.exit(agy.main(Path(args.root).resolve(),args))
     from contextlib import ExitStack
     sys.path.insert(0,str(T))
     from coord import locked
