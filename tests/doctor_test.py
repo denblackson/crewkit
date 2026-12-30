@@ -29,7 +29,8 @@ class Doctor(unittest.TestCase):
         t=tempfile.TemporaryDirectory();self.addCleanup(lambda:(subprocess.run(['cmd.exe','/d','/c','rmdir',str(Path(t.name)/'fw'/'.venv')],capture_output=True),t.cleanup()))
         self.t=Path(t.name);self.F=self.t/'fw';self.F.mkdir();make_framework(self.F)
         self.A=self.F/'scripts/crewkit.py';self.p=self.t/'sample';self.home=self.t/'home';self.home.mkdir()
-        self.env=dict(os.environ,CREWKIT_DOCTOR_HOME=str(self.home))
+        # Independent of this machine: the copy under test is found through crewkit.home, and Python's bytecode cache is not a write by the doctor.
+        self.env={k:v for k,v in os.environ.items() if k!='CREWKIT_HOME'};self.env.update(CREWKIT_DOCTOR_HOME=str(self.home),PYTHONDONTWRITEBYTECODE='1')
         self.run_('git','init','-q',self.p,cwd=self.t)
         self.run_('git','config','crewkit.home',str(self.F))
         self.crewkit('prepare');self.crewkit('bootstrap')

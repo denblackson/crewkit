@@ -1147,13 +1147,14 @@ class Readiness(unittest.TestCase):
     def setUp(self):
         t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup);self.p=Path(t.name)/'proj'
         subprocess.run(['git','init','-q',self.p],check=True)
-        for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,self.p],check=True,capture_output=True)
+        self.env=dict(os.environ,CREWKIT_HOME=str(F))   # the checkout under test, not the one installed on this machine
+        for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,self.p],check=True,capture_output=True,env=self.env)
     def doctor(self):
-        r=subprocess.run([sys.executable,A,'doctor',self.p,'--json'],text=True,capture_output=True);return json.loads(r.stdout)
+        r=subprocess.run([sys.executable,A,'doctor',self.p,'--json'],text=True,capture_output=True,env=self.env);return json.loads(r.stdout)
     def test_fresh_install_is_ready_and_notes_stay_visible(self):
         d=self.doctor();self.assertEqual(d['readiness'],'READY')
         self.assertEqual(d['notes']['expected'],['GT03']);self.assertEqual(d['notes']['advice'],['GT04'])
-        text=subprocess.run([sys.executable,A,'doctor',self.p],text=True,capture_output=True).stdout
+        text=subprocess.run([sys.executable,A,'doctor',self.p],text=True,capture_output=True,env=self.env).stdout
         self.assertIn('(expected)',text);self.assertIn('(advice)',text);self.assertIn('readiness: READY; expected: GT03; advice: GT04',text)
     def test_partially_tracked_files_are_a_limitation(self):
         subprocess.run(['git','-C',str(self.p),'add','AGENTS.md'],check=True,capture_output=True)
