@@ -51,7 +51,7 @@ python "$f/scripts/crewkit.py" agy . --git --brief .ai/tasks/my-task.md
 
 ### The same chats in Orca
 
-[Orca](https://github.com/stablyai/orca) is a desktop app that runs the command-line versions of Claude Code, Codex and Antigravity. Claude Code needs no extra setup. Antigravity must be enabled in the project first, as in the section above. Task chats were tested with Claude Code on Windows; Codex tabs were not tested yet.
+[Orca](https://github.com/stablyai/orca) is a desktop app that runs the command-line versions of Claude Code, Codex and Antigravity. Claude Code needs no extra setup. Antigravity must be enabled in the project first, as in the section above. On Windows we tested task chats with Claude Code and a single tab with Antigravity. Codex tabs were not tested yet.
 
 1. Add your project folder to Orca and open its primary checkout, not a new Orca worktree.
 2. Open a new agent tab there and paste the First Mate prompt once.
@@ -60,7 +60,7 @@ python "$f/scripts/crewkit.py" agy . --git --brief .ai/tasks/my-task.md
 
 Use the new worktree button of Orca only for work outside CrewKit. Such a worktree has no reservation and lies in Orca's own folder. An Antigravity tab works like the others: the project rules, the CrewKit scripts, Git, the network and the `orca` command are all available in it.
 
-By default Orca starts its agents with full access and without permission prompts. CrewKit tells an agent to ask you before it pushes, merges or deletes, but nothing enforces that. Choose a more careful mode for each agent in Orca under Settings > Agents if you want prompts; we have not tested the other modes. For Antigravity you can also run the `crewkit.py agy` command from the section above in an Orca terminal. Its sandbox keeps commands inside the project, and it also blocks the network and the `orca` command, so task chats do not open by themselves there.
+By default Orca starts its agents with full access and without permission prompts; for Antigravity it uses `--dangerously-skip-permissions`. Such an agent can change or delete any file your account can reach, and push. CrewKit tells it to ask you first, but nothing enforces that. Choose a more careful mode for each agent in Orca under Settings > Agents if you want prompts; we have not tested the other modes. For Antigravity you can also run the `crewkit.py agy` command from the section above in an Orca terminal. Its sandbox limits which folders commands can write to, though it is no full barrier (see the README). It also blocks the network and the `orca` command, so task chats do not open by themselves there.
 
 ## Reports between chats
 
