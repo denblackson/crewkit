@@ -242,7 +242,10 @@ def gate_settings_file(root):
 def gate_setting(root):
     """merge_gate of the project settings: True, False, or None when it is not set."""
     path = gate_settings_file(root)
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    except ValueError as error:
+        raise ValueError(f"{path} is not valid JSON: {error}") from error
     value = data.get("merge_gate") if isinstance(data, dict) else "invalid"
     if value is not None and not isinstance(value, bool):
         raise ValueError(f"merge_gate in {path} must be true or false")
@@ -724,8 +727,7 @@ def gate(root, directory, records, args):
 
     notes = []
     if gitc(root, "config", "--local", "--get", "crewkit.workspace")[1] and gate_setting(root) is False:
-        print("The merge gate is off for this project: nothing to record. If GitHub still asks for it, tell the user to run crewkit.py gate PROJECT apply")
-        return
+        raise ValueError("The merge gate is off for this project, so no status was set and none is needed. If GitHub still asks for it, tell the user to run crewkit.py gate PROJECT apply")
     if not args.pr.isdecimal() or int(args.pr) < 1:
         raise ValueError("Use the numeric PR reference in this repository")
     info = pr_info(root, args.pr)

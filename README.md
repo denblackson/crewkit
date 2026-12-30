@@ -68,7 +68,7 @@ python scripts/crewkit.py gate PROJECT off
 python scripts/crewkit.py gate PROJECT status
 ```
 
-The choice is `"merge_gate": true` or `false` in `settings.json` of the project's folder, `projects/<project>/` beside the installation. The command changes it and GitHub together. If you edit the file yourself, run `gate PROJECT apply`, because a local file alone cannot block a merge. While it is on, GitHub refuses a merge into the base branch without the status, also from the Merge button. The command keeps its rule in a ruleset of its own, `CrewKit merge gate`, and leaves your other rulesets alone. It needs admin rights and, for a private repository, a GitHub plan with rulesets. It is off until you turn it on.
+The choice is `"merge_gate": true` or `false` in `settings.json` of the project's folder, `projects/<project>/` beside the installation. The command changes it and GitHub together. If you edit the file yourself, run `gate PROJECT apply`, because a local file alone cannot block a merge. While it is on, GitHub refuses a merge into the base branch without the status, also from the Merge button, and refuses direct pushes to that branch. The command keeps its rule in a ruleset of its own, `CrewKit merge gate`, and leaves your other rulesets alone. It needs admin rights and, for a private repository, a GitHub plan with rulesets. Until you turn it on GitHub requires nothing, but an agent may still run `coord.py gate` to check the evidence.
 
 For a pull request without a claim, such as a framework sync, tell the agent that you approve it. It then runs `coord.py gate OWNER --pr PR --human-authorized --reason TEXT`, and the reason is shown on the pull request.
 

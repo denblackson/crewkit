@@ -1379,11 +1379,12 @@ class GateSwitch(unittest.TestCase):
         (self.p/'.ai/scripts').mkdir(parents=True);(self.p/'.ai/project.json').write_text('{"repository":"o/r","base":"origin/develop"}')
         (self.p/'.ai/scripts/coord.py').write_text('GATE = "crewkit/gate"')
         sys.path.insert(0,str(F/'scripts'));self.addCleanup(sys.path.remove,str(F/'scripts'))
-        import gate;self.gate=gate;self.sets=[dict(id=1,name='Protect develop',enforcement='active')];self.calls=[];self.refuse=False
+        import gate;self.gate=gate;self.sets=[dict(id=1,name='Protect develop',enforcement='active')];self.calls=[];self.refuse=False;self.classic=[]
         self.addCleanup(setattr,gate,'api',gate.api);gate.api=self.api
     def api(self,root,path,method='GET',body=None):
         if method!='GET':self.calls.append((method,path,body))
         if self.refuse:raise ValueError('GitHub refused')
+        if path.endswith('/branches/develop') and '/rules/' not in path:return {'protection':{'required_status_checks':{'contexts':self.classic}}}
         if '/rules/branches/' in path:
             self.assertIn('/develop?',path)
             return [r for s in self.sets if s['enforcement']=='active' for r in s.get('rules',[])]
@@ -1416,6 +1417,20 @@ class GateSwitch(unittest.TestCase):
     def test_off_says_when_another_rule_still_requires_the_gate(self):
         self.run_gate('on');self.sets[0]['rules']=self.sets[1]['rules'];code,out=self.run_gate('off')
         self.assertEqual(code,1);self.assertIn('still requires',out)
+        self.sets[0].pop('rules');self.classic=['crewkit/gate'];self.assertIn('still requires',self.run_gate('off')[1])
+    def test_partial_failures_are_named_and_visible(self):
+        self.run_gate('on');self.refuse=True;code,out=self.run_gate('off');self.refuse=False
+        self.assertEqual(code,1);self.assertIn('merge_gate is now false',out);self.assertIs(json.loads(self.settings().read_text())['merge_gate'],False)
+        self.assertIn('They differ',self.run_gate('status')[1]);self.assertEqual(self.run_gate('apply')[0],0);self.settings().unlink()
+        real=self.gate.save;self.gate.save=lambda *a:(_ for _ in ()).throw(OSError('disk full'))
+        try:code,out=self.run_gate('on')
+        finally:self.gate.save=real
+        self.assertEqual(code,1);self.assertIn('may already require',out);self.assertIn('They differ',self.run_gate('status')[1])
+    def test_a_wildcard_base_is_refused_and_a_bom_is_read(self):
+        self.run_gate('on');self.settings().write_bytes(b'\xef\xbb\xbf{"merge_gate":true}');self.assertEqual(self.run_gate('status')[0],0)
+        self.settings().write_text('{');self.assertIn('settings.json is not valid JSON',self.run_gate('status')[1]);self.calls.clear()
+        (self.p/'.ai/project.json').write_text('{"repository":"o/r","base":"origin/*"}');code,out=self.run_gate('on')
+        self.assertEqual((code,self.calls),(1,[]));self.assertIn('not one branch',out)
     def test_the_state_word_belongs_to_the_gate_action(self):
         r=subprocess.run([sys.executable,A,'doctor',self.p,'on'],text=True,capture_output=True)
         self.assertNotEqual(r.returncode,0);self.assertIn('belongs to the gate action',r.stderr)
