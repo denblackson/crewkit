@@ -26,6 +26,7 @@
     "evidence_refs": []
   },
   "verification": [],
+  "reviews": {"reviewer": null, "security": null},
   "temporary_resources": [],
   "recovery": {"session_id": null, "model": null, "effort": null, "head": null, "local_changes": null, "pending_operations": []},
   "compact_notes": null,

@@ -1369,4 +1369,70 @@ class GraphRouting(unittest.TestCase):
         (repo/'.ai/cache/ast/state.json').write_text('{ truncated')
         r=self.gr(repo,'impact','\u041f\u043e\u0434\u0456\u044f','--allow-stale');self.assertNotIn('Traceback',r.stderr,r.stderr)
 
+class GateSwitch(unittest.TestCase):
+    """The switch talks to a fake GitHub, so no test touches a real repository."""
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup);base=Path(tmp.name).resolve()
+        self.p=base/'sample';self.home=base/'projects';self.home.mkdir()
+        subprocess.run(['git','init','-q',self.p],check=True)
+        subprocess.run(['git','-C',self.p,'config','crewkit.workspace',str(self.home)],check=True)
+        (self.p/'.ai/scripts').mkdir(parents=True);(self.p/'.ai/project.json').write_text('{"repository":"o/r","base":"origin/develop"}')
+        (self.p/'.ai/scripts/coord.py').write_text('GATE = "crewkit/gate"')
+        sys.path.insert(0,str(F/'scripts'));self.addCleanup(sys.path.remove,str(F/'scripts'))
+        import gate;self.gate=gate;self.sets=[dict(id=1,name='Protect develop',enforcement='active')];self.calls=[];self.refuse=False;self.classic=[]
+        self.addCleanup(setattr,gate,'api',gate.api);gate.api=self.api
+    def api(self,root,path,method='GET',body=None):
+        if method!='GET':self.calls.append((method,path,body))
+        if self.refuse:raise ValueError('GitHub refused')
+        if path.endswith('/branches/develop') and '/rules/' not in path:return {'protection':{'required_status_checks':{'contexts':self.classic}}}
+        if '/rules/branches/' in path:
+            self.assertIn('/develop?',path)
+            return [r for s in self.sets if s['enforcement']=='active' for r in s.get('rules',[])]
+        if method=='GET':return self.sets
+        if method=='POST':self.sets.append(dict(body,id=2))
+        else:next(s for s in self.sets if path.endswith(f"/{s['id']}")).update(body)
+    def run_gate(self,*a,**k):
+        import contextlib,io
+        out,err=io.StringIO(),io.StringIO()
+        with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):code=self.gate.main(self.p,*a,**k)
+        return code,out.getvalue()+err.getvalue()
+    def settings(self):return next(self.home.glob('*/settings.json'),None)
+    def test_on_and_off_change_the_setting_and_only_the_own_ruleset(self):
+        self.assertEqual(self.run_gate('on')[0],0);f=self.settings();self.assertIs(json.loads(f.read_text())['merge_gate'],True)
+        self.assertEqual(self.sets[1]['conditions']['ref_name']['include'],['refs/heads/develop'])
+        f.write_text('{"merge_gate":true,"other":1}')
+        self.assertEqual(self.run_gate('off')[0],0);self.assertEqual(json.loads(f.read_text()),{'merge_gate':False,'other':1})
+        self.assertEqual(self.sets[1]['enforcement'],'disabled');self.assertEqual(self.run_gate('on')[0],0)
+        self.assertEqual(len(self.sets),2);self.assertEqual(self.sets[0],dict(id=1,name='Protect develop',enforcement='active'))
+    def test_apply_follows_an_edited_file_and_status_reports_a_difference(self):
+        self.assertEqual(self.run_gate('apply')[0],1);self.run_gate('on');self.settings().write_text('{"merge_gate":false}')
+        code,out=self.run_gate('status');self.assertEqual(code,1);self.assertIn('They differ',out)
+        self.assertEqual(self.run_gate('apply')[0],0);self.assertEqual(self.run_gate('status')[0],0)
+        self.settings().write_text('{"merge_gate":"yes"}');self.assertIn('must be true or false',self.run_gate('status')[1])
+    def test_a_refusal_or_a_missing_command_changes_nothing(self):
+        self.refuse=True;self.assertEqual(self.run_gate('on')[0],1);self.assertIsNone(self.settings());self.refuse=False
+        self.calls.clear();self.assertEqual(self.run_gate('on',dry_run=True)[0],0);self.assertIsNone(self.settings());self.assertEqual(self.calls,[])
+        (self.p/'.ai/scripts/coord.py').write_text('old');code,out=self.run_gate('on')
+        self.assertEqual((code,self.calls),(1,[]));self.assertIn('no gate command',out)
+    def test_off_says_when_another_rule_still_requires_the_gate(self):
+        self.run_gate('on');self.sets[0]['rules']=self.sets[1]['rules'];code,out=self.run_gate('off')
+        self.assertEqual(code,1);self.assertIn('still requires',out)
+        self.sets[0].pop('rules');self.classic=['crewkit/gate'];self.assertIn('still requires',self.run_gate('off')[1])
+    def test_partial_failures_are_named_and_visible(self):
+        self.run_gate('on');self.refuse=True;code,out=self.run_gate('off');self.refuse=False
+        self.assertEqual(code,1);self.assertIn('merge_gate is now false',out);self.assertIs(json.loads(self.settings().read_text())['merge_gate'],False)
+        self.assertIn('They differ',self.run_gate('status')[1]);self.assertEqual(self.run_gate('apply')[0],0);self.settings().unlink()
+        real=self.gate.save;self.gate.save=lambda *a:(_ for _ in ()).throw(OSError('disk full'))
+        try:code,out=self.run_gate('on')
+        finally:self.gate.save=real
+        self.assertEqual(code,1);self.assertIn('may already require',out);self.assertIn('They differ',self.run_gate('status')[1])
+    def test_a_wildcard_base_is_refused_and_a_bom_is_read(self):
+        self.run_gate('on');self.settings().write_bytes(b'\xef\xbb\xbf{"merge_gate":true}');self.assertEqual(self.run_gate('status')[0],0)
+        self.settings().write_text('{');self.assertIn('settings.json is not valid JSON',self.run_gate('status')[1]);self.calls.clear()
+        (self.p/'.ai/project.json').write_text('{"repository":"o/r","base":"origin/*"}');code,out=self.run_gate('on')
+        self.assertEqual((code,self.calls),(1,[]));self.assertIn('not one branch',out)
+    def test_the_state_word_belongs_to_the_gate_action(self):
+        r=subprocess.run([sys.executable,A,'doctor',self.p,'on'],text=True,capture_output=True)
+        self.assertNotEqual(r.returncode,0);self.assertIn('belongs to the gate action',r.stderr)
+
 if __name__=='__main__':unittest.main(verbosity=2)

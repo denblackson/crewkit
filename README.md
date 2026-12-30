@@ -56,6 +56,26 @@ The page is `<project>/dashboard.html` in the CrewKit projects folder: the one s
 
 The command exits with 1 when the claims registry is missing, when a registry file is damaged or cannot be read, or when ROOT is not a Git repository. For a registry problem the page says what is wrong. With `--watch` it keeps running instead.
 
+## Merge gate
+
+`coord.py gate OWNER N --pr PR` checks the claim, that the recorded reviews cover the pull request's last commit, and that skills and at least one check that is not marked as failed are recorded. If they are complete it sets the commit status `crewkit/gate`. No model is called.
+
+Each project turns it on or off for itself:
+
+```text
+python scripts/crewkit.py gate PROJECT on
+python scripts/crewkit.py gate PROJECT off
+python scripts/crewkit.py gate PROJECT status
+```
+
+The choice is `"merge_gate": true` or `false` in `settings.json` of the project's folder, `projects/<project>/` beside the installation. The command changes it and GitHub together. If you edit the file yourself, run `gate PROJECT apply`, because a local file alone cannot block a merge. While it is on, GitHub refuses a merge into the base branch without the status, also from the Merge button, and refuses direct pushes to that branch. The command keeps its rule in a ruleset of its own, `CrewKit merge gate`, and leaves your other rulesets alone. It needs admin rights and, for a private repository, a GitHub plan with rulesets. Until you turn it on GitHub requires nothing, but an agent may still run `coord.py gate` to check the evidence.
+
+For a pull request without a claim, such as a framework sync, tell the agent that you approve it. It then runs `coord.py gate OWNER --pr PR --human-authorized --reason TEXT`, and the reason is shown on the pull request.
+
+When the evidence is refused, the status turns red, so an earlier pass on the same commit does not stay. A refusal because of the claim, the branch or unpushed work leaves the status as it was.
+
+Limits: the gate proves that reviews were recorded for this exact change, not that they were good, and it cannot tell which commit a test result belongs to. The status belongs to the commit, so another pull request with the same head shows it too. An agent with full access to your GitHub login could set the status itself.
+
 ## Antigravity CLI
 
 Add `"antigravity"` to `providers` in `.ai/project.json` and run `sync`. It is off by default. Antigravity reads `AGENTS.md` and `.agents/skills` as Codex does; the adapter adds the roles in `.agents/agents`. Start it in a terminal at the root of the primary checkout:
@@ -146,7 +166,7 @@ See [the chat setup guide](CHAT_SETUP_GUIDE.md).
 
 ## Dependencies
 
-- Core (crewkit.py, dashboard.py, check.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
+- Core (crewkit.py, dashboard.py, check.py, gate.py, graph.py, infra.py, coord.py): Python 3.11+ standard library only.
 - Tests: `requirements.test.lock` (PyYAML). Install with `python -m venv .venv` and `.venv/Scripts/python -m pip install --only-binary :all: --require-hashes -r requirements.test.lock`.
 - Windows: CrewKit scripts never run a bare tool name (`git`, or the first word of a profile command) from the current directory. Give a project-local tool in `commands` an explicit path such as `./gradlew.bat`. Absolute `CREWKIT_GRAPHIFY` and `crewkit.graphify` values keep working.
 - Code graph selection: only source files are candidates, so `.env`, certificates and key files never enter it. It also leaves out hidden paths, dependencies, build output and generated code; secret storage folders (`secrets/`, `my-secrets/`, `secrets-prod/`, `private-keys/`); files that are the values themselves (`secrets.py`, `prod.credentials.ts`); and any file with a recognizable token or private key. Code about credentials, including a `Credentials/` package, is kept unless it assigns what looks like a secret value. These are heuristics, not a guarantee.

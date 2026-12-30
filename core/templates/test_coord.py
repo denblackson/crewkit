@@ -1276,6 +1276,209 @@ Retry policy for refunds.
         self.assertIn("pull_requests", review["github"])
         self.assertEqual(review["claim"]["agent"], "backend")
 
+    def gate_fixture(self, name="app.py"):
+        """A claimed worktree with one pushed commit, an open PR and a packet whose reviews and result cover it."""
+        self.calls = self.base / "gh-calls.txt"
+        (self.base / "gh.py").write_text(
+            "import pathlib,sys\nif 'api' in sys.argv: pathlib.Path(%r).open('a').write(' '.join(sys.argv[2:])+'\\n')\n"
+            "else: print(pathlib.Path(sys.argv[1]).read_text())" % str(self.calls))
+        spec = self.base / "gate.json"
+        spec.write_text(json.dumps([self.entry("codex", 7, "app")]))
+        self.assertEqual(self.command("reserve", "codex", str(spec)).returncode, 0)
+        made = self.command("worktree", "codex", "7")
+        self.assertEqual(made.returncode, 0, made.stderr)
+        self.claim = json.loads(self.command("list").stdout)["7"]
+        self.wt = Path(self.claim["worktree"])
+        with (self.root / ".git/info/exclude").open("a") as f:
+            f.write(".ai/\nAGENTS.md\nCLAUDE.md\n")
+        result = self.wt / ".ai/artifacts/7/result.txt"
+        result.parent.mkdir(parents=True)
+        result.write_text("ok")
+        head = self.gate_commit(name, "one\n")
+        done = dict(verdict="approve", commit=head, result=".ai/artifacts/7/result.txt")
+        self.packet = dict(issue=7, skills=["none: fixture"], verification=["tests: .ai/artifacts/7/result.txt"],
+                           reviews=dict(reviewer=done, security="not needed: no sensitive code"))
+        return head
+
+    def gate_commit(self, name, text):
+        path = self.wt / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        for args in (["add", "-f", name], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"]):
+            subprocess.run(["git", *args], cwd=self.wt, check=True, capture_output=True)
+        return self.gate_pr()
+
+    def gate_pr(self, **changed):
+        head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.wt, text=True).strip()
+        self.reply.write_text(json.dumps(dict(dict(state="OPEN", headRefName=self.claim["branch"], headRefOid=head, baseRefName="develop"), **changed)))
+        return head
+
+    def gate(self, *args):
+        path = self.wt / ".ai/tasks/7.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(self.packet))
+        return self.command("gate", "codex", *(args or ("7", "--pr", "5")))
+
+    def refused(self, text, *args):
+        result = self.gate(*args)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(text, result.stderr)
+        self.assertNotIn("state=success", self.calls.read_text() if self.calls.exists() else "", "a refused gate must not pass the PR")
+
+    def test_gate_marks_the_reviewed_head_of_the_pr(self):
+        head = self.gate_fixture()
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sent = self.calls.read_text()
+        self.assertIn(f"repos/owner/repo/statuses/{head}", sent)
+        self.assertIn("context=crewkit/gate", sent)
+        self.assertIn("security not needed", sent)
+        self.assertIn("no sensitive code", (self.root / ".ai/claims/audit.jsonl").read_text())
+        self.assertIn("state=success", sent)
+        self.assertIn('"event": "gate"', (self.root / ".ai/claims/audit.jsonl").read_text())
+
+    def test_gate_needs_the_claim_the_branch_and_the_pushed_head(self):
+        self.gate_fixture()
+        self.refused("No matching reservation", "8", "--pr", "5")
+        self.refused("No matching reservation", "--pr", "5")
+        self.gate_pr(headRefName="other")
+        self.refused("not on the same branch")
+        self.gate_pr(headRefOid="1" * 40)
+        self.refused("Commit and push the work first")
+        self.gate_pr(state="MERGED")
+        self.refused("is not open")
+        self.gate_pr(baseRefName="main")
+        self.refused("NOT-INTO-develop")
+        self.gate_pr()
+        (self.wt / "new.txt").write_text("uncommitted")
+        self.refused("Commit and push the work first")
+
+    def test_gate_refuses_missing_or_unproven_reviews(self):
+        self.gate_fixture()
+        good = self.packet["reviews"]["reviewer"]
+        for reviewer, text in ((None, "reviews.reviewer is missing"), ("not needed: small", "only when the change is documentation"),
+                               (dict(good, verdict="request changes"), "verdict is not"), (dict(good, verdict="approve after fixes"), "verdict is not"),
+                               (dict(good, result="looked fine"), "does not name a stored file"),
+                               (dict(good, commit="f" * 40), "is not the full SHA"), (dict(good, commit="--help"), "is not the full SHA"),
+                               (dict(good, commit=good["commit"][:12]), "is not the full SHA"), ("not needed: REASON", "is missing"),
+                               (dict(good, verdict="approve" + " " * 500_000 + "x"), "verdict is not")):
+            self.packet["reviews"]["reviewer"] = reviewer
+            self.refused(text)
+        self.packet["reviews"] = dict(reviewer=good)
+        self.refused("reviews.security is missing")
+        self.packet["reviews"] = dict(reviewer=good, security=dict(good, verdict="request changes"))
+        self.refused("reviews.security.verdict")
+        self.packet["reviews"] = []
+        self.refused("reviews.reviewer is missing")
+
+    def test_gate_needs_skills_and_a_check_that_ran(self):
+        self.gate_fixture()
+        self.packet["skills"] = []
+        self.refused("which domain skills")
+        self.packet.update(skills=["none: fixture"], verification=["not run: no time"])
+        self.refused("no check that ran and passed")
+        for bad in ("tests: failed, .ai/artifacts/7/result.txt", dict(result="failed", log=".ai/artifacts/7/result.txt"), dict(exit_code=1, log=".ai/artifacts/7/result.txt")):
+            self.packet["verification"] = [bad]
+            self.refused("no check that ran and passed")
+        self.packet["verification"] = []
+        self.refused("verification is empty")
+
+    def test_gate_refuses_code_changed_after_the_review(self):
+        self.gate_fixture()
+        self.gate_commit("app.py", " one\n")       # whitespace counts
+        self.refused("changed after the reviewer review")
+
+    def test_gate_keeps_a_review_when_only_the_base_moved(self):
+        self.gate_fixture()
+        def run(*args):
+            subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", *args], cwd=self.wt, check=True, capture_output=True)
+        run("checkout", "-q", "-b", "moved", "origin/develop")
+        (self.wt / "other.txt").write_text("base work")
+        run("add", "other.txt")
+        run("commit", "-qm", "base")
+        run("update-ref", "refs/remotes/origin/develop", "HEAD")
+        run("checkout", "-q", self.claim["branch"])
+        run("merge", "-q", "--no-edit", "moved")
+        self.gate_pr()
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.calls.unlink()
+        run("mv", "app.py", "renamed.py")
+        run("commit", "-qm", "rename")
+        self.gate_pr()
+        self.refused("changed after the reviewer review")
+
+    def test_gate_lets_documentation_skip_the_review_but_not_agent_rules(self):
+        self.gate_fixture("docs/guide.md")
+        self.packet["reviews"] = dict(reviewer="not needed: typo in the guide", security="not needed: documentation")
+        self.packet["verification"] = ["not run: documentation only"]
+        self.assertEqual(self.gate().returncode, 0)
+        self.calls.unlink()
+        for name in ("docs/AGENTS.md", ".github/notes.md", "docs/run.sh", "core/policies/delivery.md"):
+            self.gate_commit(name, "x\n")
+            self.refused("only when the change is documentation")
+
+    def test_gate_does_not_take_a_link_for_documentation(self):
+        self.gate_fixture("docs/guide.md")
+        blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.wt, input="../app.py", capture_output=True, text=True, check=True).stdout.strip()
+        for args in (["update-index", "--add", "--cacheinfo", f"120000,{blob},docs/link.md"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"],
+                     ["checkout", "-q", "--", "."]):
+            subprocess.run(["git", *args], cwd=self.wt, check=True, capture_output=True)
+        self.gate_pr()
+        self.packet["reviews"] = dict(reviewer="not needed: a link", security="not needed: documentation")
+        self.refused("only when the change is documentation")
+
+    def test_gate_turns_an_earlier_pass_red_when_the_review_is_withdrawn(self):
+        head = self.gate_fixture()
+        self.assertEqual(self.gate().returncode, 0)
+        self.calls.unlink()
+        self.packet["reviews"]["reviewer"]["verdict"] = "request changes"
+        self.refused("verdict is not")
+        sent = self.calls.read_text()
+        self.assertIn(f"statuses/{head}", sent)
+        self.assertIn("state=failure", sent)
+
+    def test_gate_does_nothing_when_the_project_turned_it_off(self):
+        self.gate_fixture()
+        home = self.base / "projects"
+        subprocess.run(["git", "config", "crewkit.workspace", str(home.resolve())], cwd=self.root, check=True)
+        folder = Path(json.loads(self.command("workspace", "temp").stdout)["path"]).parent
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "settings.json").write_text('{"merge_gate": false}')
+        result = self.gate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("is off for this project", result.stderr)
+        self.assertFalse(self.calls.exists())
+        (folder / "settings.json").write_text('{"merge_gate": true}')
+        self.assertIn("passed", self.gate().stdout)
+
+    def test_gate_records_no_pass_when_github_refuses_the_status(self):
+        self.gate_fixture()
+        stub = self.base / "gh.py"
+        stub.write_text(stub.read_text().replace("if 'api' in sys.argv: ", "if 'api' in sys.argv: sys.exit(1);"))
+        self.assertNotEqual(self.gate().returncode, 0)
+        log = self.root / ".ai/claims/audit.jsonl"
+        self.assertNotIn('"event": "gate"', log.read_text() if log.exists() else "")
+
+    def test_gate_refuses_another_owner_and_a_deletion_after_the_review(self):
+        self.gate_fixture()
+        other = self.command("gate", "claude", "7", "--pr", "5")
+        self.assertIn("No matching reservation", other.stderr)
+        self.gate_commit("extra.py", "x\n")
+        self.packet["reviews"]["reviewer"]["commit"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.wt, text=True).strip()
+        for args in (["rm", "-q", "extra.py"], ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"]):
+            subprocess.run(["git", *args], cwd=self.wt, check=True, capture_output=True)
+        self.gate_pr()
+        self.refused("extra.py")
+
+    def test_gate_with_the_users_word_needs_a_reason_and_records_it(self):
+        head = self.gate_fixture()
+        self.refused("needs --reason", "--pr", "5", "--human-authorized")
+        result = self.gate("--pr", "5", "--human-authorized", "--reason", "framework sync")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Authorized by the user: framework sync", self.calls.read_text())
+        self.assertIn(head, (self.root / ".ai/claims/audit.jsonl").read_text())
+
     def test_the_shipped_script_has_no_gh_override(self):
         source = Path(__file__).with_name("coord.py").read_text(encoding="utf-8")
         self.assertIn('GH = ["gh"]', source)
