@@ -56,6 +56,16 @@ The page is `<project>/dashboard.html` in the CrewKit projects folder: the one s
 
 The command exits with 1 when the claims registry is missing, when a registry file is damaged or cannot be read, or when ROOT is not a Git repository. For a registry problem the page says what is wrong. With `--watch` it keeps running instead.
 
+## Merge gate
+
+`coord.py gate OWNER N --pr PR` checks the claim, the recorded reviews, the skills and the test results of the pull request's last commit. If they are complete it sets the commit status `crewkit/gate`. No model is called.
+
+To make GitHub refuse a merge without it, add `crewkit/gate` as a required status check in the ruleset of your integration branch (Settings > Rules > Rulesets). Private repositories need a GitHub plan that supports rulesets. Then the Merge button on GitHub also waits for the gate.
+
+For a pull request without a claim, such as a framework sync, tell the agent that you approve it. It then runs `coord.py gate OWNER --pr PR --human-authorized --reason TEXT`, and the reason is shown on the pull request.
+
+Limits: the gate proves that the evidence was recorded for this exact change, not that the review was good. An agent with full access to your GitHub login could set the status itself.
+
 ## Antigravity CLI
 
 Add `"antigravity"` to `providers` in `.ai/project.json` and run `sync`. It is off by default. Antigravity reads `AGENTS.md` and `.agents/skills` as Codex does; the adapter adds the roles in `.agents/agents`. Start it in a terminal at the root of the primary checkout:
