@@ -62,6 +62,18 @@ Use the new worktree button of Orca only for work outside CrewKit. Such a worktr
 
 By default Orca starts its agents with full access and without permission prompts; for Antigravity it uses `--dangerously-skip-permissions`. Such an agent can change or delete any file your account can reach, and push. CrewKit tells it to ask you first, but nothing enforces that. Choose a more careful mode for each agent in Orca under Settings > Agents if you want prompts; we have not tested the other modes. For Antigravity you can also run the `crewkit.py agy` command from the section above in an Orca terminal. Its sandbox limits which folders commands can write to, though it is no full barrier (see the README). It also blocks the network and the `orca` command, so task chats do not open by themselves there.
 
+#### Switch to another agent when a usage limit is reached
+
+The model menu of an Orca chat also lists the other agents, so the work can go on in the same chat.
+
+1. Wait until the current agent has stopped.
+2. Open the model menu and pick another agent, its model and its effort. The recommended models are in `.ai/policies/routing.md`.
+3. In a First Mate chat paste the First Mate prompt again. In a task chat send this message:
+
+> Continue this task. You replaced the previous agent in this chat and may have only part of the conversation. Before any edit read AGENTS.md, .ai/WORKFLOW.md (Recovery), the task packet in .ai/tasks, coord.py list, and git status and diff in the task worktree. Keep the same reservation owner. Ask me before push, PR and merge.
+
+Orca passes the earlier conversation to the new agent, but in some cases only a recent part of it. The packet and Git are the reliable record. Check the new agent's summary of what is done before it continues. If the menu cannot switch the agent, open a new tab, send the same message with the task identifier, say that you authorize it to take over the reservation, and do not use the old chat for that task again. We have not yet tested a switch in the middle of a task.
+
 ## Reports between chats
 
 In Multi AI mode send one notice to First Mate for one final report after all agreed work is complete. Follow .ai/WORKFLOW.md for escalation, retry and silent processing. In Single AI mode keep evidence in the task packet.
