@@ -293,16 +293,24 @@ class Profiles(unittest.TestCase):
         self.assertEqual(Path(got[0]).parent.resolve(),tools.resolve());self.assertEqual(got[got.index('--model')+1],'gemini-4-neon-medium')
         folder=Path(got[got.index('--add-dir')+1]);self.assertEqual((folder.name,folder.parent.parent),('worktrees',work.resolve()));self.assertFalse(folder.exists())
         g=(self.p.resolve()/'.git').as_posix()
-        self.assertEqual(json.loads(got[got.index('--settings')+1]),{'permissions':{'allow':[f'write_file({g})',f'read_file({A.parents[1].as_posix()})'],'deny':[f'write_file({g}/{n})' for n in ('hooks','config','info')]}})
+        access=lambda r:json.loads(json.loads(r.stdout)[got.index('--settings')+1])['permissions'];home=f'read_file({A.parents[1].as_posix()})'
+        self.assertEqual(access(r),{'allow':[home],'deny':[]})                      # .git stays closed unless the user asks
+        self.assertEqual(access(agy('--git')),{'allow':[home,f'write_file({g})'],'deny':[f'write_file({g}/{n})' for n in ('hooks','config','info')]})
         self.assertNotIn('--dangerously-skip-permissions',got);self.assertNotIn('--prompt-interactive',got)
         (self.p/'.ai/tasks').mkdir();(self.p/'.ai/tasks/x.md').write_text('do')
         self.assertIn('.ai/tasks/x.md',json.loads(agy('--brief','.ai/tasks/x.md','--model','m').stdout)[-1])
         (self.p.parent/'out.md').write_text('x');self.assertIn('inside the project',agy('--brief','../out.md').stderr)
         subprocess.run(['git','-C',self.p,'-c','user.name=t','-c','user.email=t@t','commit','-q','--allow-empty','-m','x'],check=True)
-        subprocess.run(['git','-C',self.p,'config','extensions.worktreeConfig','true'],check=True);self.assertIn('worktreeConfig is on',agy().stderr)
-        subprocess.run(['git','-C',self.p,'config','--unset','extensions.worktreeConfig'],check=True)
+        for key,value,why in (('extensions.worktreeConfig','true','worktreeConfig is on'),('include.path','x','includes other files'),('core.hooksPath','.git/mine','core.hooksPath')):
+            subprocess.run(['git','-C',self.p,'config',key,value],check=True)
+            r=agy('--git');self.assertEqual(r.returncode,2);self.assertIn(why,r.stderr);self.assertNotIn('Traceback',r.stderr);self.assertEqual(agy().returncode,0)
+            subprocess.run(['git','-C',self.p,'config','--unset',key],check=True)
+        (self.p/'.git/modules').mkdir();self.assertIn('submodules',agy('--git').stderr);(self.p/'.git/modules').rmdir()
         linked=self.p.parent/'linked';subprocess.run(['git','-C',self.p,'worktree','add','-q',linked],check=True)
         self.assertIn('primary checkout',agy(cwd=linked).stderr)
+        self.assertEqual(agy('--git').returncode,0)
+        common=next((self.p/'.git/worktrees').glob('*/commondir'));old=common.read_text();common.write_text('../../evil');self.assertIn('commondir',agy().stderr);common.write_text(old)
+        (self.p/'.git/commondir').write_text('../..');self.assertIn('commondir',agy().stderr)
     def test_antigravity_never_overwrites_a_role_file_of_the_user(self):
         self.start();f=self.p/'.agents/agents/reviewer.md';f.parent.mkdir(parents=True);f.write_text('own')
         self.profile['providers']=['claude','antigravity'];self.save()

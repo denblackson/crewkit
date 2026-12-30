@@ -424,6 +424,7 @@ if __name__=='__main__':
     parser.add_argument('--shortcut',metavar='FOLDER')
     parser.add_argument('--model')
     parser.add_argument('--brief',metavar='FILE')
+    parser.add_argument('--git',action='store_true')
     args=parser.parse_args()
     if args.action=='doctor':
         import infra

@@ -67,13 +67,14 @@ python "$f/scripts/crewkit.py" agy . --brief .ai/tasks/my-task.md
 
 The second form opens a chat that starts on a task brief, so a task gets its own chat with one command. The model is `gemini-4-neon-medium`; `--model` changes it and `--dry-run` only prints the command.
 
-The terminal sandbox of agy blocks writes to `.git`, so agy alone cannot commit. This command opens, for that session only:
+For that session only, the command adds the folder with the task worktrees of this project (not of your other projects) and read access to this framework checkout, because the project's CrewKit scripts run from it. That includes its `backups` folder. It saves nothing in your agy settings.
 
-- the folder with the task worktrees of this project, not of your other projects;
-- `.git` of this project, except `hooks`, `config` and `info`. Git runs or obeys those, so a change there could run code outside the sandbox. The command refuses to start when `extensions.worktreeConfig` is on, because agy could then write more files that Git obeys.
-- this framework checkout, for reading only, because the project's CrewKit scripts run from it.
+The terminal sandbox of agy blocks writes to `.git`, so every commit needs your approval. Add `--git` to let agy create branches, worktrees and commits by itself. `hooks`, `config` and `info` in `.git` stay closed. Know the risk before you use it:
 
-It saves nothing in your agy settings. These steps still need your approval: `coord.py worktree` and `sync`, because they write CrewKit receipts outside the project, and push and fetch, because commands have no network. The sandbox reduces risk but is no full barrier: an agent that can edit project files can change scripts that you later run yourself. Do not use `--dangerously-skip-permissions`.
+- Other files in `.git` can point Git at different settings. A misled agent could use that to run code with your rights at the next Git command outside the sandbox. The closed folders stop direct edits, not this. The command refuses to start if it finds such a change left over from an earlier session.
+- agy can move or delete any local branch.
+
+With or without `--git`, these steps need your approval: `coord.py worktree` and `sync`, because they write CrewKit receipts outside the project, and push and fetch, because commands have no network. In our headless runs they were blocked; the approval question itself was not tested. The sandbox is no full barrier in any mode: an agent that can edit project files can change scripts that you later run yourself. Do not use `--dangerously-skip-permissions`.
 
 Checked with agy 1.6.6 on Windows 11, in headless runs:
 
