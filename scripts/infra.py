@@ -99,13 +99,13 @@ def check_lock(r,p,lock,desired):
     if desired is None:return None
     stale=[k for k in set(desired)|set(files) if k!=crewkit.LOCK and crewkit.sha(desired.get(k))!=files.get(k)]
     r.add('LK03','lock',WARN if stale else PASS,'lock differs from the canonical render: '+short(sorted(stale)) if stale else 'lock equals the canonical render','sync would make 0 changes',f'{len(stale)} pending changes','Run crewkit.py sync --dry-run, then sync.')
-    unmanaged=[f.relative_to(p).as_posix() for b in ('.agents/skills','.claude/skills','.codex/agents','.claude/agents') for f in (p/b).rglob('*') if f.is_file() and f.relative_to(p).as_posix() not in desired and f.relative_to(p).as_posix() not in files]
+    unmanaged=[f.relative_to(p).as_posix() for b in ('.agents/skills','.claude/skills','.codex/agents','.claude/agents')+(('.agents/agents',) if any(k.startswith('.agents/agents/') for k in desired) else ()) for f in (p/b).rglob('*') if f.is_file() and f.relative_to(p).as_posix() not in desired and f.relative_to(p).as_posix() not in files]
     r.add('LK04','lock',FAIL if unmanaged else PASS,'unmanaged discovery files: '+short(unmanaged) if unmanaged else 'no unmanaged discovery files','only managed files under discovery paths',f'{len(unmanaged)} unmanaged','Move the file into the framework source or delete it, then sync.')
     return stale
 
 def check_skills(r,p,profile,gov,reg,tracked=None):
     # tracked: the lock's files when an update is waiting. A skill the update adds is reported by LK03 and FW05, not as missing.
-    dirs=[{'codex':'.agents/skills','claude':'.claude/skills'}[x] for x in profile['_providers']]
+    dirs=sorted({crewkit.SKILLS_OF[x] for x in profile['_providers']})
     required=[d.name for d in (F/'core/skills').iterdir() if d.is_dir() and (tracked is None or any(f'{x}/{d.name}/SKILL.md' in tracked for x in dirs))]
     names=required+[n for n in profile.get('skills',[]) if n not in required]
     bad,invalid={},[]
@@ -147,33 +147,35 @@ def check_skills(r,p,profile,gov,reg,tracked=None):
     r.add('SK08','skills',WARN if route else PASS,'discussion-route skills not installed: '+short(route) if route else 'discussion-route skills (grilling, grill-with-docs, domain-modeling) are installed','routing.md discussion routes can run','missing '+', '.join(route) if route else 'none','Add them to skills in .ai/project.json and run sync.')
     trees=[{f.relative_to(p/b).as_posix():crewkit.sha(f.read_bytes()) for f in (p/b).rglob('*') if f.is_file()} for b in dirs]
     diff=[k for k in set(trees[0])|set(trees[-1]) if trees[0].get(k)!=trees[-1].get(k)] if len(trees)==2 else []
-    if len(trees)==2:r.add('PR01','providers',FAIL if diff else PASS,'skill trees differ: '+short(sorted(diff)) if diff else 'Codex and Claude skill trees are identical','.agents/skills equals .claude/skills',f'{len(diff)} differ','Do not edit either tree. Restore from git and run sync.')
+    if len(trees)==2:r.add('PR01','providers',FAIL if diff else PASS,'skill trees differ: '+short(sorted(diff)) if diff else 'provider skill trees are identical','.agents/skills equals .claude/skills',f'{len(diff)} differ','Do not edit either tree. Restore from git and run sync.')
 
 def check_agents(r,p,prov,tracked=None):
-    roles=[x.stem for x in (F/'core/roles').glob('*.md') if x.stem!='first-mate' and (tracked is None or any(k in tracked for k in (f'.codex/agents/{x.stem}.toml',f'.claude/agents/{x.stem}.md')))]
+    roles=[x.stem for x in (F/'core/roles').glob('*.md') if x.stem!='first-mate' and (tracked is None or any(f'{d}/{x.stem}.{e}' in tracked for d,e in crewkit.AGENTS_OF.values()))]
     missing,perm,drift,badfmt=[],[],[],[]
-    both=len(prov)==2
+    if tracked is not None and not any(k.startswith('.agents/agents/') for k in tracked):prov=[x for x in prov if x!='antigravity']   # sync has not added it yet, LK03 reports that
+    several=len(prov)>1
     for n in roles:
-        cx,cl=p/'.codex/agents'/f'{n}.toml',p/'.claude/agents'/f'{n}.md'
-        if ('codex' in prov and not cx.is_file()) or ('claude' in prov and not cl.is_file()):missing.append(n);continue
+        at={x:p/crewkit.AGENTS_OF[x][0]/f'{n}.{crewkit.AGENTS_OF[x][1]}' for x in prov}
+        if not all(f.is_file() for f in at.values()):missing.append(n);continue
         try:
-            t=tomllib.loads(cx.read_text(encoding='utf8')) if 'codex' in prov else None
-            m=meta(cl.read_text(encoding='utf8')) if 'claude' in prov else None
+            t=tomllib.loads(at['codex'].read_text(encoding='utf8')) if 'codex' in prov else None
+            md={x:meta(at[x].read_text(encoding='utf8')) for x in prov if x!='codex'}
         except Exception:badfmt.append(n);continue
-        if (t is not None and not all(t.get(k) for k in ('name','description','developer_instructions'))) or (m is not None and (not m.get('name') or not m.get('description'))):badfmt.append(n);continue
-        if both:
-            body=cl.read_text(encoding='utf8').replace('\r\n','\n').split('---',2)[2].strip()
-            if t['developer_instructions'].replace('\r\n','\n').strip()!=body:drift.append(n)
+        if (t is not None and not all(t.get(k) for k in ('name','description','developer_instructions'))) or any(not m.get('name') or not m.get('description') for m in md.values()):badfmt.append(n);continue
+        bodies={at[x].read_text(encoding='utf8').replace('\r\n','\n').split('---',2)[2].strip() for x in md}
+        if t is not None:bodies.add(t['developer_instructions'].replace('\r\n','\n').strip())
+        if len(bodies)>1:drift.append(n)
         ro=n in READ_ONLY_ROLES
         if t is not None and (t.get('sandbox_mode')=='read-only')!=ro:perm.append(n)
-        if m is not None:
-            tools={x.strip() for x in m.get('tools','').split(',') if x.strip()}
-            if (ro and tools!={'Read','Grep','Glob'}) or (not ro and not {'Edit','Write'}<=tools):perm.append(n)
-    extra=[f.name for d,e in (('.codex/agents','.toml'),('.claude/agents','.md')) for f in (p/d).glob('*'+e) if f.stem not in roles]
+        for x,m in md.items():
+            read,write=({'Read','Grep','Glob'},{'Edit','Write'}) if x=='claude' else ({'read_file','send_message'},{'edit_file','write_file'})
+            tools={v.strip() for v in m.get('tools','').strip('[]').split(',') if v.strip()}
+            if ((ro and tools!=read) or (not ro and not write<=tools)) and n not in perm:perm.append(n)
+    extra=[f.name for d,e in (crewkit.AGENTS_OF[x] for x in prov) for f in (p/d).glob('*.'+e) if f.stem not in roles]
     label=' and '.join(x.capitalize() for x in prov)
     r.add('AG01','agents',FAIL if missing or badfmt else PASS,f'all roles have valid {label} definitions' if not (missing or badfmt) else f'missing adapters: {short(missing)}; invalid: {short(badfmt)}',f'every role has valid {label} definitions',f'{len(missing)} missing, {len(badfmt)} invalid','Run sync to regenerate the agent files.')
     r.add('AG02','agents',FAIL if perm else PASS,'permissions differ from the role contract: '+short(perm) if perm else 'read-only roles are read-only, writers can edit','explorer, architect, reviewer, security read-only; backend, frontend can edit',f'{len(perm)} wrong','Restore the agent files and sync.')
-    if both:r.add('AG03','providers',FAIL if drift else PASS,'adapter instructions differ: '+short(drift) if drift else 'Codex and Claude role instructions are identical','same body in both adapters',f'{len(drift)} differ','Restore the generated agent files and sync.')
+    if several:r.add('AG03','providers',FAIL if drift else PASS,'adapter instructions differ: '+short(drift) if drift else label+' role instructions are identical','same body in every adapter',f'{len(drift)} differ','Restore the generated agent files and sync.')
     if extra:r.add('AG04','agents',WARN,'agent files without a canonical role: '+short(extra),'only canonical roles','extra files','Add the role to core/roles or remove the file.')
     cfg=p/'.codex/config.toml'
     if cfg.exists():

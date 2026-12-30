@@ -9,7 +9,8 @@
   ],
   "adapters": [
     "codex",
-    "claude"
+    "claude",
+    "antigravity"
   ],
   "tested_host": "Windows",
   "graphifyy": "0.9.130",

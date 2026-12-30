@@ -2,13 +2,13 @@
 
 **Your AI crew. Your engineering workflow.**
 
-CrewKit is a set of shared skills, agent roles, policies and provider adapters that turn Codex or Claude Code into a structured engineering crew.
+CrewKit is a set of shared skills, agent roles, policies and provider adapters that turn Codex, Claude Code or Antigravity CLI into a structured engineering crew.
 
 > **New here? Start with [START_HERE.md](START_HERE.md): a copy-and-paste prompt that sets up CrewKit in a new project.**
 
 First Mate runs in the main session. Use English for all communication, instructions, prompts, and documentation, regardless of the language of the request.
 
-Edit core/policies, core/roles, core/skills and profiles in this repository. Project-specific skills, roles and notes never live here; they live in the project (see Project-local sources). Both clients use adapters generated from these sources. The vendor registry and SHA-256 hashes live in skills.lock.json. Each checkout records managed files in .ai/crewkit.lock.json.
+Edit core/policies, core/roles, core/skills and profiles in this repository. Project-specific skills, roles and notes never live here; they live in the project (see Project-local sources). All clients use adapters generated from these sources. The vendor registry and SHA-256 hashes live in skills.lock.json. Each checkout records managed files in .ai/crewkit.lock.json.
 
 Each project lock records the framework git revision and a dirty flag for uncommitted framework edits, so generated configuration maps to one framework commit. Sync stops if a generated file has local changes. Review the difference, move approved edits into the source, restore the generated file to its last installed state and rerun the preview. Keep hash checks enabled.
 
@@ -55,6 +55,22 @@ What the page shows comes from these places:
 The page is `<project>/dashboard.html` in the CrewKit projects folder: the one set as `crewkit.workspace`, or `projects/` in this checkout. Its `index.html` links all boards. `<project>` is the name and hash that `coord.py` uses for the project's workspaces, so every worktree of a project shares one page. Nothing is written into the project.
 
 The command exits with 1 when the claims registry is missing, when a registry file is damaged or cannot be read, or when ROOT is not a Git repository. For a registry problem the page says what is wrong. With `--watch` it keeps running instead.
+
+## Antigravity CLI
+
+Add `"antigravity"` to `providers` in `.ai/project.json` and run `sync`. It is off by default. Antigravity reads `AGENTS.md` and `.agents/skills` as Codex does; the adapter adds the roles in `.agents/agents`. Start it from the primary checkout and open the projects folder too, because task worktrees live there:
+
+~~~powershell
+agy --model gemini-4-neon-medium --add-dir "<path to the CrewKit projects folder>"
+~~~
+
+Checked with agy 1.6.6 on Windows 11:
+
+- `explorer`, `architect`, `reviewer` and `security` get `read_file` and `send_message` only. They cannot write or run commands. They also cannot search or list folders, so First Mate passes the diff, the exact paths and the search results.
+- The terminal sandbox lets commands write to the project and to added folders. It blocks writes to `.git`, so branches, worktrees and commits need your approval in an interactive session. A headless run (`agy -p`) cannot ask, so do not use it for work that changes Git. Do not use `--dangerously-skip-permissions` to get around this.
+- A role inherits the model of its session. Choose the session model by the hardest gate the task needs.
+
+There is no automatic start of task chats: First Mate gives you the brief and you open the session. The dashboard shows such a task as "Antigravity", without a title or state.
 
 ## Set up another project
 
@@ -143,7 +159,7 @@ mkdir "$HOME/crewkit/projects"
 
 `framework` is the installation. `projects` holds the worktrees, clones and temporary files of all your projects.
 
-Open your project in Codex or Claude Code and say: "Set up CrewKit from ~/crewkit/framework in this project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
+Open your project in Codex, Claude Code or Antigravity CLI and say: "Set up CrewKit from ~/crewkit/framework in this project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
 
 ## License
 

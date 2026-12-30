@@ -62,7 +62,7 @@ class Suite(unittest.TestCase):
             'unless the user already authorized an eligible alternative',
             'If a CrewKit-selected model or effort is unavailable, use a supported eligible alternative',
             'Never silently downgrade Critical work',
-            'Use Medium for Advanced and Critical assignments in both providers',
+            'Use Medium for Advanced and Critical assignments in every provider',
             'Medium is the maximum effort for those tiers and for Codex Astra at any tier',
             'including settings supplied by role configuration, inheritance, provider controls or fallback',
             'If eligible effective settings cannot be established within the ceiling',
@@ -250,6 +250,33 @@ class Profiles(unittest.TestCase):
         self.assertTrue(self.have('.agents/skills/crewkit-workflow/SKILL.md') and self.have('.codex/agents/reviewer.toml'))
         self.assertFalse(self.have('CLAUDE.md') or self.have('.claude'))
         self.cli('doctor')
+    def roles(self):
+        return {f.stem:f.read_text(encoding='utf8').split('---',2) for f in (self.p/'.agents/agents').glob('*.md')}
+    def test_antigravity_only(self):
+        self.profile['providers']=['antigravity'];self.save();self.start()
+        self.assertTrue(self.have('AGENTS.md') and self.have('.agents/skills/crewkit-workflow/SKILL.md'))
+        self.assertFalse(self.have('CLAUDE.md') or self.have('.claude') or self.have('.codex'))
+        roles=self.roles();self.assertEqual(set(roles),{'explorer','architect','reviewer','security','backend','frontend'})
+        for n,(_,header,body) in roles.items():
+            tools=next(x for x in header.splitlines() if x.startswith('tools:'))
+            self.assertEqual(tools,'tools: [read_file, edit_file, write_file, run_command, send_message]' if n in ('backend','frontend') else 'tools: [read_file, send_message]')
+            self.assertNotRegex(header,r'(?m)^\s*(model|effort)\s*:');self.assertNotIn('invoke_subagent',header);self.assertIn('No delegation',body)
+        self.assertIn('0 changes',self.cli('sync').stdout)
+        d=self.cli('doctor');self.assertNotIn('FAIL',d.stdout.replace('FAIL 0',''))
+    def test_antigravity_joins_the_other_providers(self):
+        mine=self.p/'.agents/agents/mine.md'
+        del self.profile['providers'];self.save();self.start()
+        self.assertFalse(self.have('.agents/agents'))                       # opt-in: the default stays Codex and Claude
+        mine.parent.mkdir();mine.write_text('own');self.cli('sync');self.assertNotIn('LK04 ',''.join(x for x in self.cli('doctor').stdout.splitlines() if 'FAIL' in x))
+        self.profile['providers']=['codex','claude','antigravity'];self.save()
+        r=self.cli('sync',ok=False);self.assertNotEqual(r.returncode,0);self.assertIn('unmanaged discovery file',r.stderr);self.assertEqual(mine.read_text(),'own')
+        mine.unlink();self.cli('sync')
+        for n,(_,_,body) in self.roles().items():
+            self.assertEqual(body.strip(),(self.p/f'.claude/agents/{n}.md').read_text(encoding='utf8').split('---',2)[2].strip())
+        self.assertNotIn('FAIL',self.cli('doctor').stdout.replace('FAIL 0',''))
+        self.profile['providers']=['codex','claude'];self.save();self.cli('sync');self.assertTrue(self.have('.agents/agents/reviewer.md'))   # never dropped silently
+        f=self.p/'.agents/agents/reviewer.md';f.write_text(f.read_text(encoding='utf8').replace('[read_file,','[read_file, run_command,'),encoding='utf8')
+        d=self.cli('doctor',ok=False);self.assertRegex(d.stdout,r'AG02[^\n]*reviewer|reviewer[^\n]*AG02')
     def test_switch_profile_and_add_provider_keep_everything(self):
         self.start()
         claims=self.p/'.ai/claims';claims.mkdir(parents=True);(claims/'active.json').write_text('{"7": {"issue": 7}}')

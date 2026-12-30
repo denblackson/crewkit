@@ -10,8 +10,8 @@ Record it for later sessions in the project's own git config (bootstrap does thi
 ## 1. Environment (one lightweight command each)
 Record a state per item: available (command ran and worked), installed but unavailable (found, failed), not installed, not required, not verified (not tried, or authentication unknown).
 - OS: `uname -s` (bash) or `$PSVersionTable.OS` (PowerShell).
-- Provider: you are Codex or Claude Code; note whether you have native subagents.
-- Tools: `git --version`; `python --version` (also try `python3` and `py -3`; need 3.11+); `node --version`; `gh --version` and `gh auth status`; `graphify --version`; Playwright through the project's own tooling; `codex --version`; `claude --version`; MCP servers your client lists (do not assume they are reachable).
+- Provider: you are Codex, Claude Code or Antigravity CLI (`antigravity`); note whether you have native subagents.
+- Tools: `git --version`; `python --version` (also try `python3` and `py -3`; need 3.11+); `node --version`; `gh --version` and `gh auth status`; `graphify --version`; Playwright through the project's own tooling; `codex --version`; `claude --version`; `agy --version`; MCP servers your client lists (do not assume they are reachable).
 - With Python, `python <framework>/scripts/crewkit.py tools .` lists every tool with its level (configured, installed, discoverable, executable, functional with `--deep`) and the fallback when it is missing. Never describe a tool as verified beyond the level it printed. Missing pinned tools (Graphify, Playwright CLI) are prepared only after the user approves: `tools . --prepare graphify --yes` installs into the framework's own `.venv` or `tools` folder from the lock files, never globally. A project can opt in with `"tools": {"graphify": "auto"}` in `.ai/project.json`.
 
 ## 2. Project
@@ -32,8 +32,8 @@ No Python (manual path, essential workflow only):
 1. `AGENTS.md`: take `core/templates/AGENTS.md`, replace `@@EXECUTION@@` with the text of `core/templates/AGENTS.single.md` (or `AGENTS.multi.md`), append `core/roles/first-mate.md`. If the project has an `AGENTS.md`, keep it and append this block.
 2. Claude only: `CLAUDE.md` containing `@AGENTS.md` (append if it exists). Optional `.claude/settings.json` with `permissions.ask` entries `Edit(/<path>)` for `protected_paths`.
 3. Copy `core/policies/*` to `.ai/policies/`, `core/templates/WORKFLOW.md` and `core/templates/packet.json` to `.ai/`, the chosen `profiles/*.md` to `.ai/profiles/`, and for the `web` profile each folder in `core/vendor/web/` to `.ai/web/`; write `.ai/engineering.md` from the project's conventions (or one line).
-4. Copy `core/skills/*` and the chosen skills from `core/vendor/local/` to `.agents/skills/` (Codex) and `.claude/skills/` (Claude), only for configured providers.
-5. Roles: each `core/roles/*.md` except `first-mate` becomes `.codex/agents/<role>.toml` (shape in `adapters/codex/role.toml`) and/or `.claude/agents/<role>.md` (`adapters/claude/role.md`). `explorer`, `architect`, `reviewer`, `security` are read only (Codex `sandbox_mode = "read-only"`, Claude `tools: Read, Grep, Glob`); `backend` and `frontend` may edit.
+4. Copy `core/skills/*` and the chosen skills from `core/vendor/local/` to `.agents/skills/` (Codex and Antigravity) and `.claude/skills/` (Claude), only for configured providers.
+5. Roles: each `core/roles/*.md` except `first-mate` becomes `.codex/agents/<role>.toml` (shape in `adapters/codex/role.toml`) and/or `.claude/agents/<role>.md` (`adapters/claude/role.md`) and/or `.agents/agents/<role>.md` (`adapters/antigravity/role.md`). `explorer`, `architect`, `reviewer`, `security` are read only (Codex `sandbox_mode = "read-only"`, Claude `tools: Read, Grep, Glob`, Antigravity `tools: [read_file, send_message]`); `backend` and `frontend` may edit.
 6. Ignore machine-local state in `.gitignore`: `.ai/claims/`, `.ai/tasks/`, `.ai/cache/`, `.ai/artifacts/`, `.claude/settings.local.json`, `.claude/worktrees/`. Shared AI files are committed by the user.
 7. Write `.ai/framework.manual.json` with the framework `git rev-parse HEAD` and the list of copied files, so a later Python run can replace them (move them aside, then `bootstrap`).
 

@@ -121,6 +121,8 @@ def chat(record, sessions):
     app, ident, window = record.get("app"), str(record.get("id")), str(record.get("window"))
     if not re.fullmatch(r"[0-9a-f-]{36}", ident):
         return None
+    if app == "antigravity":
+        return dict(name="Antigravity", url=None, state=None, since=None)
     if app == "codex":
         names = {}
         with contextlib.suppress(OSError, ValueError, RecursionError):

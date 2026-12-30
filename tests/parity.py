@@ -20,6 +20,14 @@ for role in (p/'.codex/agents').glob('*.toml'):
     assert body.strip()==config['developer_instructions'].strip()
     roles.add(role.stem)
 assert len(roles)==6
+third=p/'.agents/agents'
+if third.is_dir():
+    assert {f.stem for f in third.glob('*.md')}==roles
+    for name in roles:
+        _,y,body=(third/f'{name}.md').read_text(encoding='utf8').split('---',2)
+        header=yaml.safe_load(y);config=tomllib.loads((p/'.codex/agents'/f'{name}.toml').read_text(encoding='utf8'))
+        assert header['name']==name and header['description']==config['description'] and body.strip()==config['developer_instructions'].strip()
+        assert isinstance(header['tools'],list) and header['subagent'] is True and header['mainAgent'] is False
 assert (p/'CLAUDE.md').read_text().strip()=='@AGENTS.md'
 assert 'CLAUDE.md' not in (p/'AGENTS.md').read_text()
 print('parity',len(roles),'roles',len(skills),'skills')

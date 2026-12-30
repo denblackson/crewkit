@@ -131,6 +131,8 @@ class PageTest(PageFixture):
         (self.home / ".codex/session_index.jsonl").write_text(json.dumps(dict(id=[1])) + "\n" + json.dumps(dict(id=ident, thread_name="Codex talk")), encoding="utf-8")
         self.put({"1": claim(1, chat=dict(app="codex", id=ident))})
         self.assertEqual(chat(), dict(name="Codex talk", url=None, state=None, since=None))
+        self.put({"1": claim(1, chat=dict(app="antigravity", id=ident))})
+        self.assertEqual(chat(), dict(name="Antigravity", url=None, state=None, since=None))
         for bad in ("x", dict(id="../../x"), dict(app="claude", id=ident, window="local_x/../y")):
             self.put({"1": claim(1, chat=bad)})
             self.assertFalse((chat() or {}).get("url"))

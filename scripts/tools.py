@@ -155,7 +155,7 @@ def rider_target(url):
     return (m.group(1),int(m.group(2) or 80)) if m else ('',80)
 PROBES={'graphify':probe_graphify,'playwright-cli':probe_playwright,'gh':probe_gh,'pyyaml':probe_pyyaml,'rider-mcp':probe_rider,
         'python':lambda pr:(pr.step('configured',True,''),pr.step('installed',True,sys.executable),pr.step('discoverable',True,''),pr.step('executable',sys.version_info>=(3,11),'python '+sys.version.split()[0])),
-        'git':lambda pr:cli(pr,'git'),'node':lambda pr:cli(pr,'node'),'claude':lambda pr:cli(pr,'claude'),'codex':lambda pr:cli(pr,'codex')}
+        'git':lambda pr:cli(pr,'git'),'node':lambda pr:cli(pr,'node'),'claude':lambda pr:cli(pr,'claude'),'codex':lambda pr:cli(pr,'codex'),'agy':lambda pr:cli(pr,'agy')}
 def inventory(p,deep=False,only=None):
     out={}
     for tid,spec in REG['tools'].items():
@@ -223,7 +223,7 @@ def main(p,args):
         print(f"{tid:15} {t['level']:12} {t['need']}{' ('+rel+' for '+wf+')' if rel else ''}")
         for n in t['notes']:print('    '+n)
         if t['reached']<3 and t['need']!='required':print('    fallback: '+t['fallback'])
-    print('agent-verified: NOT VERIFIED for every tool; it needs a real Claude Code or Codex session and shows up as tool evidence in reports')
+    print('agent-verified: NOT VERIFIED for every tool; it needs a real Claude Code, Codex or Antigravity session and shows up as tool evidence in reports')
     if gaps:
         print('Benchmark blocked by ' + ', '.join(gaps))
         return 1

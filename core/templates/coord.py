@@ -198,7 +198,7 @@ STAGES = ("design", "develop", "test", "review", "merge")
 def current_chat():
     """The chat this command runs in, from the variables the apps set, or None. A person can then find who works on a claim."""
     env = dict(os.environ)
-    for app, key in (("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID")):
+    for app, key in (("antigravity", "ANTIGRAVITY_ROOT_CONVERSATION_ID"), ("claude", "CLAUDE_CODE_SESSION_ID"), ("codex", "CODEX_THREAD_ID")):
         if re.fullmatch(r"[0-9a-f-]{36}", env.get(key, "")):
             window = env.get("CLAUDE_CODE_HOST_SESSION_ID", "") if app == "claude" else ""
             return dict(app=app, id=env[key], **(dict(window=window) if re.fullmatch(r"local_[0-9a-f-]{36}", window) else {}))
