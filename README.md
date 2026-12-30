@@ -61,15 +61,15 @@ The command exits with 1 when the claims registry is missing, when a registry fi
 Add `"antigravity"` to `providers` in `.ai/project.json` and run `sync`. It is off by default. Antigravity reads `AGENTS.md` and `.agents/skills` as Codex does; the adapter adds the roles in `.agents/agents`. Start it in a terminal at the root of the primary checkout:
 
 ~~~powershell
-python "$f/scripts/crewkit.py" agy .
-python "$f/scripts/crewkit.py" agy . --brief .ai/tasks/my-task.md
+python "$f/scripts/crewkit.py" agy . --git
+python "$f/scripts/crewkit.py" agy . --git --brief .ai/tasks/my-task.md
 ~~~
 
 The second form opens a chat that starts on a task brief, so a task gets its own chat with one command. The model is `gemini-4-neon-medium`; `--model` changes it and `--dry-run` only prints the command.
 
 For that session only, the command adds the folder with the task worktrees of this project (not of your other projects) and read access to this framework checkout, because the project's CrewKit scripts run from it. That includes its `backups` folder. It saves nothing in your agy settings.
 
-The terminal sandbox of agy blocks writes to `.git`, so every commit needs your approval. Add `--git` to let agy create branches, worktrees and commits by itself. `hooks`, `config` and `info` in `.git` stay closed. Know the risk before you use it:
+The terminal sandbox of agy blocks writes to `.git`, so without `--git` every commit needs your approval. With `--git`, as in the commands above, agy creates branches, worktrees and commits by itself. Leave it out to approve each step, or if the command refuses it for your repository and names the reason. `hooks`, `config` and `info` in `.git` stay closed. Know the risk before you use it:
 
 - Other files in `.git` can point Git at different settings. A misled agent could use that to run code with your rights at the next Git command outside the sandbox. The closed folders stop direct edits, not this. The command refuses to start if an earlier session left a changed `commondir` file, but it does not look for other traces, such as an unfinished rebase.
 - agy can move or delete any local branch.

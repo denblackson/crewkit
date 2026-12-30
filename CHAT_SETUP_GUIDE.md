@@ -40,13 +40,13 @@ You talk to First Mate and paste its prompt once. For a larger task it opens a s
 Enable the provider first and read its limits: see Antigravity CLI in [README.md](README.md). Run these commands from the root of the primary checkout. `$f` is the path of your framework checkout.
 
 ~~~powershell
-python "$f/scripts/crewkit.py" agy .
-python "$f/scripts/crewkit.py" agy . --brief .ai/tasks/my-task.md
+python "$f/scripts/crewkit.py" agy . --git
+python "$f/scripts/crewkit.py" agy . --git --brief .ai/tasks/my-task.md
 ~~~
 
 - First Mate: run the first command and paste the First Mate prompt once.
 - Task chat: agy does not open one by itself. First Mate saves the brief in `.ai/tasks` and gives you the second command. Run it in a new terminal; the chat starts on the brief.
-- Commits: agy needs your approval for each commit and branch change. Add `--git` to the command if you want it to do them itself and accept the risk that the README describes.
+- Commits: with `--git` agy makes commits and branch changes itself. Read the risk in the README first. Leave `--git` out to approve each of them, or if the command refuses it for your repository.
 - Push, fetch, `coord.py worktree` and `sync` need your approval in both modes.
 
 ## Reports between chats
