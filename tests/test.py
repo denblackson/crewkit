@@ -426,9 +426,9 @@ class Discovery(unittest.TestCase):
         self.assertIn('Never use a temporary',setup)
     def workspace(self,p):
         return subprocess.run(['git','-C',str(p),'config','--local','--get','crewkit.workspace'],text=True,capture_output=True).stdout.strip()
-    def test_projects_folder_next_to_framework_becomes_the_workspace(self):
-        env=dict(self.env,CREWKIT_ALLOW_TEMP='1');home=self.t.resolve()/'kit';shutil.copytree(self.framework_copy(),home/'framework')
-        fw=home/'framework';alone=self.project('alone')
+    def test_projects_folder_next_to_the_installation_becomes_the_workspace(self):
+        env=dict(self.env,CREWKIT_ALLOW_TEMP='1');home=self.t.resolve()/'kit';shutil.copytree(self.framework_copy(),home/'crewkit-engine')
+        fw=home/'crewkit-engine';alone=self.project('alone')
         self.run_cli(fw,'prepare',alone,env=env);self.run_cli(fw,'bootstrap',alone,env=env);self.assertEqual(self.workspace(alone),'')
         projects=home/'projects';projects.mkdir()
         self.run_cli(fw,'sync',alone,env=env);self.assertEqual(Path(self.workspace(alone)),projects)
@@ -438,6 +438,9 @@ class Discovery(unittest.TestCase):
         inside=projects/'clone';subprocess.run(['git','init','-q',str(inside)],check=True)
         for p in (chosen,inside):self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env)
         self.assertEqual(self.workspace(chosen),'/somewhere/else');self.assertEqual(self.workspace(inside),'')
+    def test_the_earlier_installation_folder_name_still_works(self):
+        env=dict(self.env,CREWKIT_ALLOW_TEMP='1');home=self.t.resolve()/'kit';fw=home/'framework';shutil.copytree(self.framework_copy(),fw);(home/'projects').mkdir();p=self.project('a')
+        self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env);self.assertEqual(Path(self.workspace(p)),home/'projects')
     def test_projects_folder_next_to_another_checkout_is_left_alone(self):
         fw=self.framework_copy();(self.t/'projects').mkdir();env=dict(self.env,CREWKIT_ALLOW_TEMP='1');p=self.project('a')
         self.run_cli(fw,'prepare',p,env=env);self.run_cli(fw,'bootstrap',p,env=env);self.assertEqual(self.workspace(p),'')
@@ -486,7 +489,7 @@ class Discovery(unittest.TestCase):
         for files in ({},{k:v for k,v in good['files'].items() if k!='CLAUDE.md'}):
             r=attempt(files);self.assertNotEqual(r.returncode,0,r.stdout);self.assertIn('local change',r.stderr)
     def test_workspace_waits_for_reserved_tasks_and_ignores_a_global_value(self):
-        home=self.t.resolve()/'kit';shutil.copytree(self.framework_copy(),home/'framework');fw=home/'framework';(home/'projects').mkdir()
+        home=self.t.resolve()/'kit';shutil.copytree(self.framework_copy(),home/'crewkit-engine');fw=home/'crewkit-engine';(home/'projects').mkdir()
         cfg=self.t/'globalconfig';cfg.write_text('[crewkit]\n\tworkspace = /unused\n');env=dict(self.env,CREWKIT_ALLOW_TEMP='1',GIT_CONFIG_GLOBAL=str(cfg));p=self.project('a')
         self.run_cli(fw,'prepare',p,env=env);claims=p/'.ai/claims/active.json';claims.parent.mkdir(parents=True);claims.write_text('{"1":{"agent":"x"}}')
         self.assertIn('workspace unchanged',self.run_cli(fw,'bootstrap',p,env=env).stdout);self.assertEqual(self.workspace(p),'')
@@ -497,8 +500,8 @@ class Discovery(unittest.TestCase):
         for path in ('core/templates/WORKFLOW.md','core/templates/packet.json','core/vendor/web','core/vendor/local'):self.assertTrue((F/path).exists())
     def test_one_folder_layout_is_documented(self):
         setup=(F/'SETUP.md').read_text(encoding='utf8');start=(F/'START_HERE.md').read_text(encoding='utf8')
-        for text in (setup,start):self.assertLess(text.index('`~/crewkit/framework`'),text.index('then `~/crewkit`'))
-        for need in ('Keep `projects` beside `framework`, never inside it','An existing `crewkit.workspace` value stays as it is'):self.assertIn(need,setup)
+        for text in (setup,start):self.assertLess(text.index('`~/crewkit/crewkit-engine`'),text.index('then `~/crewkit/framework`'));self.assertLess(text.index('then `~/crewkit/framework`'),text.index('then `~/crewkit`'))
+        for need in ('Keep `projects` beside `crewkit-engine`, never inside it','An existing `crewkit.workspace` value stays as it is'):self.assertIn(need,setup)
         self.assertIn('create `~/crewkit/projects`',start)
     def test_delegation_authorization_in_first_mate_prompt(self):
         guide=(F/'CHAT_SETUP_GUIDE.md').read_text(encoding='utf8');i=guide.index('## 00 - First Mate');j=guide.index('## 01',i);prompt=guide[i:j]

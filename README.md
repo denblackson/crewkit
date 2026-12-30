@@ -164,13 +164,13 @@ Experimental (v0.2.0). Feature freeze: changes are driven by problems found in r
 ## Quick start
 
 ```
-git clone https://github.com/denblackson/crewkit.git "$HOME/crewkit/framework"
+git clone https://github.com/denblackson/crewkit.git "$HOME/crewkit/crewkit-engine"
 mkdir "$HOME/crewkit/projects"
 ```
 
-`framework` is the installation. `projects` holds the worktrees, clones and temporary files of all your projects.
+`crewkit-engine` is the installation: the CrewKit rules, roles, skills and scripts that your projects use. `projects` holds the worktrees, clones and temporary files of all your projects.
 
-Open your project in Codex, Claude Code or Antigravity CLI and say: "Set up CrewKit from ~/crewkit/framework in this project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
+Open your project in Codex, Claude Code or Antigravity CLI and say: "Set up CrewKit from ~/crewkit/crewkit-engine in this project." The assistant follows [SETUP.md](SETUP.md). Nothing is installed without your approval.
 
 ## License
 

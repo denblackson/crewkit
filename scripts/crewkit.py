@@ -6,6 +6,7 @@ os.environ.setdefault('NoDefaultCurrentDirectoryInExePath','1')  # Windows: neve
 F=Path(__file__).resolve().parents[1]
 T=F/'core/templates'
 LOCK='.ai/crewkit.lock.json'
+INSTALL_NAMES=('crewkit-engine','framework')  # folder names of the one-folder layout; 'framework' is the earlier name and stays valid
 LEGACY_LOCK='.ai/framework.lock.json'  # temporary: read once to migrate installs made before the CrewKit rename, then removed by sync
 LOCAL={'/.ai/claims/':'.ai/claims/active.json','/.ai/tasks/':'.ai/tasks/example.json','/.ai/cache/':'.ai/cache/ast/graph.json','/.ai/artifacts/':'.ai/artifacts/report.txt','/.claude/settings.local.json':'.claude/settings.local.json','/.claude/worktrees/':'.claude/worktrees/example/file'}
 def unignored(p,probes):
@@ -24,9 +25,9 @@ def remember_home(p):
     got=subprocess.run(['git','-C',str(p),'config','--get','crewkit.home'],capture_output=True,text=True).stdout.strip()
     if not got:subprocess.run(['git','-C',str(p),'config','--local','crewkit.home',F.as_posix()],check=True)
 def remember_workspace(p):
-    """In the one-folder layout (framework/ next to projects/) keep the project's working files in projects/. Never overwrites."""
+    """In the one-folder layout (crewkit-engine/ next to projects/) keep the project's working files in projects/. Never overwrites."""
     projects=F.parent/'projects'
-    if F.name.casefold()!='framework' or not projects.is_dir() or projects.resolve()!=projects:return
+    if F.name.casefold() not in INSTALL_NAMES or not projects.is_dir() or projects.resolve()!=projects:return
     def git(*args):return subprocess.run(['git','-C',str(p),*args],capture_output=True,text=True,encoding='utf-8').stdout
     primary=Path(git('worktree','list','--porcelain','-z').split('\0')[0][9:]).resolve()
     if primary.is_relative_to(projects) or projects.is_relative_to(primary):return   # coord.py refuses such a workspace
@@ -295,7 +296,7 @@ def run(a):
         if missing and not a.dry_run:
             with target.open('ab') as stream:stream.write(('\n'+'\n'.join(missing)+'\n').encode())
         return
-    check(a.action!='bootstrap' or os.environ.get('CREWKIT_ALLOW_TEMP') or not is_temp(F),'CrewKit is installed in a temporary directory, so its backups and receipts would be lost; clone it to a durable folder such as ~/crewkit/framework')
+    check(a.action!='bootstrap' or os.environ.get('CREWKIT_ALLOW_TEMP') or not is_temp(F),'CrewKit is installed in a temporary directory, so its backups and receipts would be lost; clone it to a durable folder such as ~/crewkit/crewkit-engine')
     vault,receipt=vault_of(p)
     lock=safe(p/LOCK)
     legacy=safe(p/LEGACY_LOCK) if lock is None else None
