@@ -106,6 +106,105 @@ class RegistryTest(unittest.TestCase):
         target.unlink()
         self.assertEqual(primary.read_bytes(), source.read_bytes())
 
+    def handover_fixture(self):
+        """A committed base, a packet that is complete, and a change of every kind."""
+        self.commit_all = lambda m: (self.git("add", "-A"), self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", m))
+        (self.root / ".git/info/exclude").write_text("/.ai/\n*.local\n")
+        for name, text in {"a.py": "old = 1\n", "docs/guide.md": "The old word stays here.\n", "docs/run.md": "Run `old` now.\n",
+                           "gen/x.cs": "old\n", "gone.py": "bye\n", ".gitattributes": "gen/** linguist-generated\n* -text\n"}.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_bytes(text.encode())
+        self.commit_all("base")
+        self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        (self.root / ".ai/artifacts").mkdir()
+        (self.root / ".ai/artifacts/t.log").write_text("ok")
+        source, _ = self.note_packet(self.root)
+        self.good = dict(owner="codex", task_id=7, worktree=str(self.root), objective="Do it", requirements_refs=["#7"], approved_decisions=["none: small"],
+                         skills=["none: no domain"], verification=["unit: exit 0 .ai/artifacts/t.log"], next_action="review")
+        source.write_text(json.dumps(self.good))
+        for name, text in {"a.py": "new = 2\n", "docs/guide.md": "The new word stays here.\n", "docs/run.md": "Run `new` now.\n",
+                           "gen/x.cs": "GENERATED_BODY\n", "added \u2713.py": "fresh = 3\n", "prod.key": "PRIVATE_VALUE\n"}.items():
+            (self.root / name).write_bytes(text.encode())
+        (self.root / "gone.py").unlink()
+        return source
+
+    def written(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        return data, "".join((self.root / f).read_text(encoding="utf-8") for f in data["files"])
+
+    def test_handover_writes_the_review_files(self):
+        self.handover_fixture()
+        before = subprocess.check_output(["git", "status", "--porcelain"], cwd=self.root)
+        data, text = self.written(self.command("handover", "codex", "7"))
+        for need in ("+new = 2", "[-old-]{+new+}", "+Run `new` now.", "+fresh = 3", "-bye", "gen/x.cs (generated, not printed)",
+                     "prod.key (not printed: the name looks like a secret)", "docs/guide.md (changed words only)", "plus uncommitted changes"):
+            self.assertIn(need, text)
+        for never in ("GENERATED_BODY", "PRIVATE_VALUE"):
+            self.assertNotIn(never, text)
+        self.assertEqual(data["changed_paths"], 7)
+        self.assertIn("merge gate needs a review of the final commit", data["note"])
+        self.assertEqual(subprocess.check_output(["git", "status", "--porcelain"], cwd=self.root), before)
+        again, _ = self.written(self.command("handover", "codex", "7"))
+        self.assertFalse(set(data["files"]) & set(again["files"]))
+
+    def test_handover_splits_a_large_change_without_losing_text(self):
+        self.handover_fixture()
+        (self.root / "big.py").write_bytes("".join(f"line_{i} = {i}\n" for i in range(9000)).encode() + b"x" * 70_000 + b"\n")
+        data, text = self.written(self.command("handover", "codex", "7"))
+        self.assertGreater(len(data["files"]), 5)
+        self.assertTrue(all((self.root / f).stat().st_size < 32_000 for f in data["files"]))
+        for i in range(0, 9000, 7):
+            self.assertIn(f"+line_{i} = {i}\n", text)
+        self.assertGreaterEqual(text.count("x"), 70_000)
+
+    def test_handover_refuses_an_incomplete_packet(self):
+        source = self.handover_fixture()
+        for key, value, need in (("objective", "", "objective is empty"), ("requirements_refs", [], "requirements_refs is empty"),
+                                 ("approved_decisions", [], "none: REASON"), ("skills", ["create-feature"], "NAME: loaded"),
+                                 ("verification", [], "verification is empty"), ("verification", ["unit passed"], "'unit passed'"),
+                                 ("next_action", None, "next_action is empty"), ("owner", "claude", "owner mismatch")):
+            with self.subTest(key=key, value=value):
+                source.write_text(json.dumps(dict(self.good, **{key: value})))
+                result = self.command("handover", "codex", "7")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(need, result.stderr)
+        source.unlink()
+        self.assertNotEqual(self.command("handover", "codex", "7").returncode, 0)
+        self.assertFalse((self.root / ".ai/artifacts/7").exists())
+
+    def test_handover_says_who_rechecks(self):
+        self.handover_fixture()
+        (self.root / "prod.key").unlink()
+        (self.root / "big.py").write_bytes(b"value = 1\n" * 12_000)
+        self.commit_all("first")
+        reviewed = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+        verdict = self.root / ".ai/artifacts/verdict.md"
+        verdict.write_text("changes needed")
+        cycle = ("handover", "codex", "7", "--since", reviewed, "--verdict", ".ai/artifacts/verdict.md")
+        self.assertIn("Nothing changed", self.command(*cycle).stderr)
+        (self.root / "a.py").write_bytes(b"fixed = 4\n")
+        self.commit_all("fix")
+        data, text = self.written(self.command(*cycle))
+        self.assertEqual(data["reviewer"], "continue")
+        self.assertIn("+fixed = 4", text)
+        self.assertNotIn("+value = 1", text)
+        self.assertNotIn("note", data)
+        os.utime(verdict, (1_700_000_000, 1_700_000_000))
+        data, text = self.written(self.command(*cycle))
+        self.assertEqual(data["reviewer"], "fresh")
+        self.assertIn("+value = 1", text)
+        for bad in (("--since", reviewed), ("--since", "--help-me", "--verdict", ".ai/artifacts/verdict.md"),
+                    ("--since", reviewed, "--verdict", "docs/guide.md"), ("--since", "0" * 40, "--verdict", ".ai/artifacts/verdict.md")):
+            self.assertNotEqual(self.command("handover", "codex", "7", *bad).returncode, 0, bad)
+
+    def test_handover_respects_the_claim(self):
+        self.handover_fixture()
+        claims = self.root / ".ai/claims"
+        claims.mkdir()
+        (claims / "active.json").write_text(json.dumps({"7": dict(issue=7, agent="claude", worktree=str(self.root))}))
+        self.assertIn("differs from the claim", self.command("handover", "codex", "7").stderr)
+
     def test_checkpoint_invalid_paths(self):
         (self.root / ".git/info/exclude").write_text("/.ai/tasks/\n")
         source, target = self.note_packet(self.root)

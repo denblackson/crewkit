@@ -131,6 +131,14 @@ A project with its own skills can put a short table of task types and matching s
 
 First Mate stays in one small coordinating chat and starts a separate chat for each larger task when you authorized it and the provider can start chats. The task chat does the design, code, tests and review, asks its own questions and returns a short result. The rules are in the Task chats section of `.ai/WORKFLOW.md`, the prompt is in [the chat setup guide](CHAT_SETUP_GUIDE.md). These are instructions, not enforcement, and no token saving has been measured yet.
 
+### Rules on demand and the handover command
+
+Every engineering task reads two short policy files, `routing.md` and `delivery.md`. The rules of one situation each are in `discussion.md`, `code-graph.md`, `model-routing.md` and `workspace.md` in the same folder. A table in `routing.md` says when to read which, and Careful and Critical work names the files it needs.
+
+`python .ai/scripts/coord.py handover OWNER TASK` prepares the review of a large or risky change. It refuses while the task packet lacks the goal, requirements, decisions, skills, check results or next action, so that another session can go on from it. Then it writes the diff as `.ai/artifacts/TASK/handover-N-review-PART.diff`: parts of about 30,000 characters, prose as changed words, files marked `linguist-generated` in `.gitattributes` by name only. An untracked file whose name looks like a secret is named but not printed. With `--since SHA --verdict FILE` it writes only what changed after that review and says whether to continue the same reviewer or start a fresh one: fresh when the verdict is at least 5 minutes old and the full diff has at least 100,000 characters. The age is the time the verdict file was saved. The command calls no model and changes no tracked file. It checks that the packet is filled in, not that its text is true.
+
+For projects that use Codex, `AGENTS.md` also tells Codex to wait for a long command in one call instead of polling it.
+
 ## Doctor
 
 
