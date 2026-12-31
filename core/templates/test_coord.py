@@ -260,6 +260,12 @@ class RegistryTest(unittest.TestCase):
         self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "-q", "--no-edit", "upstream")
         data, _ = self.handover("--recheck", "reviewer")
         self.assertEqual((data["moved_by_base_only"], data["changed_paths"]), (["a.py"], 0))
+        # The same after a rebase, when the reviewed commit is no longer part of the branch.
+        self.git("reset", "-q", "--hard", reviewed)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "rebase", "-q", "upstream")
+        self.assertNotEqual(self.head(), reviewed)
+        data, _ = self.handover("--recheck", "reviewer")
+        self.assertEqual((data["moved_by_base_only"], data["changed_paths"]), (["a.py"], 0))
 
     def test_handover_edges(self):
         self.handover_fixture()
@@ -1684,8 +1690,10 @@ Retry policy for refunds.
         self.assertNotIn("CREWKIT", source)
         self.assertNotIn("getenv", source)
         # os.environ is read only to remove GH_REPO and GH_HOST before asking gh, and set only to stop Windows from finding
-        # git or gh in the current directory. The third use only notes which chat runs the command.
-        self.assertEqual(source.count("os.environ"), 3)
+        # git or gh in the current directory. The third use only notes which chat runs the command, and the fourth sets two
+        # constants that keep handover to local objects and off the index lock.
+        self.assertEqual(source.count("os.environ"), 4)
+        self.assertIn('    os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0") ', source)
         self.assertIn("    env = dict(os.environ)\n    for app, key in ((\"antigravity\", \"ANTIGRAVITY_ROOT_CONVERSATION_ID\"), (\"claude\", \"CLAUDE_CODE_SESSION_ID\"), (\"codex\", \"CODEX_THREAD_ID\")):", source)
         self.assertIn('os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")', source)
 

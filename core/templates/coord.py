@@ -642,9 +642,9 @@ DOCS = re.compile(r"(docs/.+|README)\.md", re.I)
 STEERING = re.compile(r"(^|/)(\.[^/]+/|(AGENTS|CLAUDE|GEMINI|SKILL)(\.[^/]*)?\.md$)", re.I)
 
 
-def changes(wt, base, commit):
-    """Every path a commit changes against the base branch, with modes and exact content on both sides."""
-    r = subprocess.run(["git", "--no-replace-objects", "-C", str(wt), "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}...{commit}", "--"],
+def changes(wt, base, commit, dots="..."):
+    """Every path a commit changes against the base branch, with modes and exact content on both sides. Two dots compare the commits directly."""
+    r = subprocess.run(["git", "--no-replace-objects", "-C", str(wt), "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}{dots}{commit}", "--"],
                        capture_output=True, timeout=60)
     if r.returncode:
         raise ValueError(f"Git cannot compare {commit[:12]} with {base}. Fetch, then retry")
@@ -1224,7 +1224,7 @@ def handover(root, records, args):
         if not moved:
             raise ValueError(f"Nothing changed after {where}.commit")
         # The gate also asks for a recheck of a path that only the base changed. It has no lines here, so name it.
-        unseen = moved - changes(wt, since, head).keys()
+        unseen = moved - changes(wt, since, head, "..").keys()
         base_only = sorted(p.encode("utf-8", "backslashreplace").decode() for p in unseen)
         minutes, size = max(0, int((now().timestamp() - saved[0].stat().st_mtime) / 60)), sum(map(len, full))
         fresh = minutes >= CACHE_MINUTES and size >= LARGE_REVIEW
