@@ -156,7 +156,7 @@ class RegistryTest(unittest.TestCase):
                      "docs/guide.md (changed words only)", "gen/** linguist-generated"):
             self.assertIn(need, text)
         self.assertNotIn("PRIVATE_VALUE", text)
-        self.assertEqual([x.split(" (")[0] for x in data["not_shown"]], ["A marked.py", "M pic.bin", "A prod.key"])
+        self.assertEqual([x.split(" (")[0] for x in data["not_shown"]], ["A marked.py", "A prod.key", "M pic.bin"])
         for entry in data["not_shown"]:
             self.assertIn(f"# {entry}\n", text)
         self.assertEqual((data["head"], data["base"], data["changed_paths"]), (head, self.fork, 13))
@@ -239,10 +239,60 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(data["cheaper"], "fresh reviewer")
         self.assertIn("+value = 1", text)
         self.assertIn("Where delivery.md requires a fresh reviewer", data["note"])
+        self.assertEqual(data["not_shown"], ["A marked.py (CONTENT NOT SHOWN: binary, or marked as binary)", "M pic.bin (CONTENT NOT SHOWN: binary, or marked as binary)"])
+        self.assertEqual(data["moved_by_base_only"], [])
+        self.assertEqual(data["changed_paths"], 1)
         for bad in (dict(entry, commit=reviewed[:12]), dict(entry, commit="--help"), dict(entry, commit="0" * 40), dict(entry, result="docs/guide.md"),
                     dict(entry, result=".ai/artifacts/../../docs/guide.md"), "approve"):
             self.packet.write_text(json.dumps(dict(self.good, reviews=dict(reviewer=bad))))
             self.assertNotEqual(self.command("handover", "codex", "7", "--recheck", "reviewer").returncode, 0, bad)
+
+    def test_handover_recheck_names_a_path_that_only_the_base_moved(self):
+        self.handover_fixture()
+        reviewed = self.head()
+        self.put({".ai/artifacts/verdict.md": "ok"})
+        self.packet.write_text(json.dumps(dict(self.good, reviews=dict(reviewer=dict(verdict="approve", commit=reviewed, result=".ai/artifacts/verdict.md")))))
+        self.git("checkout", "-q", "-b", "upstream", self.fork)
+        self.put({"a.py": "new = 2\n"})
+        self.commit_all("same edit upstream")
+        self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        self.git("checkout", "-q", "-")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "-q", "--no-edit", "upstream")
+        data, _ = self.handover("--recheck", "reviewer")
+        self.assertEqual((data["moved_by_base_only"], data["changed_paths"]), (["a.py"], 0))
+
+    def test_handover_edges(self):
+        self.handover_fixture()
+        self.packet.write_text(json.dumps(dict(self.good, verification=["not run: documentation only"])))
+        self.handover()
+        self.packet.write_text(json.dumps(self.good))
+        self.put({"loose.py": "x\n"})
+        self.git("config", "status.showUntrackedFiles", "no")
+        self.assertIn("Commit the change first", self.command("handover", "codex", "7").stderr)
+        (self.root / "loose.py").unlink()
+        self.git("mv", "prod.key", "notes.txt")
+        self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        self.commit_all("rename")
+        data, text = self.handover()
+        self.assertIn("prod.key -> notes.txt (CONTENT NOT SHOWN: the name looks like a secret)", text)
+
+    def test_handover_works_from_a_subdirectory_of_a_claimed_worktree(self):
+        self.handover_fixture()
+        (self.root / ".ai/project.json").write_text('{"execution":"multi","base":"origin/develop","repository":"owner/repo"}')
+        wt = self.adopt(8, "ai/codex/issue-8")
+        self.assertEqual(self.reserve_existing("codex", 8, wt).returncode, 0)
+        (wt / "docs/guide.md").write_bytes(b"Another word stays here.\n")
+        for args in (("add", "-A"), ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "w")):
+            subprocess.run(["git", "-C", str(wt), *args], check=True, capture_output=True)
+        (wt / ".ai/tasks").mkdir(parents=True)
+        (wt / ".ai/artifacts").mkdir()
+        (wt / ".ai/artifacts/t.log").write_text("ok")
+        (wt / ".ai/tasks/8.json").write_text(json.dumps(dict(self.good, task_id=8, worktree=str(wt))))
+        result = self.command("handover", "codex", "8", cwd=wt / "docs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertTrue(all((wt / f).is_file() for f in data["files"]))
+        self.assertIn("M docs/guide.md", (wt / data["files"][0]).read_text(encoding="utf-8"))
 
     def test_handover_respects_the_claim(self):
         self.handover_fixture()

@@ -1115,7 +1115,8 @@ def packet_gaps(packet, roots):
         return gaps + ["verification is empty"]
     gaps += [f"verification has no stored .ai/artifacts result and no 'not run: REASON' for {' '.join(strings(c))[:80]!r}"
              for c in checks if not skipped(c) and not stored_result(c, roots)][:5]
-    if all(failed(c) for c in checks if not skipped(c)):
+    ran = [c for c in checks if not skipped(c)]
+    if ran and all(failed(c) for c in ran):
         gaps.append("verification has no check that ran and passed")
     return gaps
 
@@ -1123,11 +1124,10 @@ def packet_gaps(packet, roots):
 def review_parts(wt, start, end, only=None):
     """The change between two commits, with the list of its paths first, in parts that one read returns whole.
     Every path is listed, and one whose content is left out says so."""
-    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")
     show = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-M")
 
     def run(*args):
-        r = subprocess.run(["git", "--no-replace-objects", "-c", "core.quotepath=false", "-C", str(wt), *show, *args], capture_output=True, timeout=60, env=env)
+        r = subprocess.run(["git", "--no-replace-objects", "-c", "core.quotepath=false", "-C", str(wt), *show, *args], capture_output=True, timeout=60)
         if r.returncode:
             raise ValueError("Git cannot build the review diff: " + r.stderr.decode("utf-8", "replace").strip()[:200])
         return r.stdout.decode("utf-8", "surrogateescape")
@@ -1144,7 +1144,7 @@ def review_parts(wt, start, end, only=None):
         text = run(start, end, "--", *spec)
         if not text or re.search(r"^(Binary files .* differ|GIT binary patch)$", text, re.M) and "\n@@ " not in text:
             note = " (CONTENT NOT SHOWN: binary, or marked as binary)"
-        elif SECRET_STRONG.match(Path(name).name) and not TEMPLATE_NAME.search(name) and not name.endswith(".json"):
+        elif any(SECRET_STRONG.match(Path(n).name) and not TEMPLATE_NAME.search(n) and not n.endswith(".json") for n in names):
             note = " (CONTENT NOT SHOWN: the name looks like a secret)"
         elif DOCS.fullmatch(name) and not STEERING.search(name) and not NOT_PROSE.search(name + "\n" + text.partition("\n@@")[2]):
             text, note = run("-U0", "--word-diff=plain", start, end, "--", *spec), " (changed words only)"
@@ -1171,6 +1171,7 @@ def handover(root, records, args):
     wt, task = Path(git("rev-parse", "--show-toplevel")).resolve(), args.task
     if not re.fullmatch(TASK_NAME, task):
         raise ValueError("Invalid task filename")
+    os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")       # local objects only, and the index stays as it is
     roots = [wt, root]
     raw, packet = own_packet(wt, args.agent, task)
     for claim in (r for r in records.values() if same_path(r["worktree"], wt) or str(r["issue"]) == task):
@@ -1183,7 +1184,10 @@ def handover(root, records, args):
     gaps = packet_gaps(packet, roots)
     if gaps:
         raise ValueError(f"The packet .ai/tasks/{task}.json cannot carry this task on yet: {'; '.join(gaps)}. Complete it, then rerun handover")
-    if gitc(wt, "--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain", "--ignore-submodules=none")[1]:
+    code, dirty = gitc(wt, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")[:2]
+    if code:
+        raise ValueError("Git cannot tell whether the checkout is clean")
+    if dirty:
         raise ValueError("Commit the change first: the review files show commits only. If you may not commit, hand over the diff as delivery.md describes")
     folder = wt / ".ai/artifacts" / task
     for directory in (folder.parent, folder):
@@ -1201,6 +1205,7 @@ def handover(root, records, args):
     if not listed:
         raise ValueError("There is no change to review")
     answer, written = dict(head=head, base=start), [("review", start, full)]
+    hidden = [x for x in listed if "NOT SHOWN" in x]
     if args.recheck:
         entry = (packet.get("reviews") or {}).get(args.recheck) if isinstance(packet.get("reviews"), dict) else None
         where = f"reviews.{args.recheck}"
@@ -1216,13 +1221,17 @@ def handover(root, records, args):
         before, after = changes(wt, base, since), changes(wt, base, head)
         moved = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
         names, hunks = review_parts(wt, since, head, moved)
-        if not names:
+        if not moved:
             raise ValueError(f"Nothing changed after {where}.commit")
+        # The gate also asks for a recheck of a path that only the base changed. It has no lines here, so name it.
+        unseen = moved - changes(wt, since, head).keys()
+        base_only = sorted(p.encode("utf-8", "backslashreplace").decode() for p in unseen)
         minutes, size = max(0, int((now().timestamp() - saved[0].stat().st_mtime) / 60)), sum(map(len, full))
         fresh = minutes >= CACHE_MINUTES and size >= LARGE_REVIEW
-        answer.update(since=since, cheaper="fresh reviewer" if fresh else "same reviewer",
+        answer.update(since=since, moved_by_base_only=base_only, cheaper="fresh reviewer" if fresh else "same reviewer",
                       note=f"By cost only: verdict saved {minutes} min ago, full diff {size} characters. Where delivery.md requires a fresh reviewer, use one")
         written = [("changes", since, hunks)] + (written if fresh else [])
+        hidden = [x for x in names + (listed if fresh else []) if "NOT SHOWN" in x]
         listed = names
     folder.mkdir(parents=True, exist_ok=True)
     cycle = 1 + max((int(m[1]) for p in folder.iterdir() if (m := re.match(r"handover-(\d+)-", p.name))), default=0)
@@ -1233,7 +1242,7 @@ def handover(root, records, args):
             with open(path, "x", encoding="utf-8", errors="backslashreplace", newline="\n") as handle:
                 handle.write(f"# {kind} of {task}, part {number} of {len(parts)}, {origin} to {head}\n{text}")
             files.append(path.relative_to(wt).as_posix())
-    answer.update(files=files, changed_paths=len(listed), not_shown=[x for x in listed if "NOT SHOWN" in x],
+    answer.update(files=files, changed_paths=len(listed), not_shown=sorted(set(hidden)),
                   failed_checks=[" ".join(strings(c))[:120] for c in packet["verification"] if failed(c)][:5])
     print(json.dumps(answer, indent=2))
 
