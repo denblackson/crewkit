@@ -70,6 +70,12 @@ python scripts/crewkit.py gate PROJECT status
 
 The choice is `"merge_gate": true` or `false` in `settings.json` of the project's folder, `projects/<project>/` beside the installation. The command changes it and GitHub together. If you edit the file yourself, run `gate PROJECT apply`, because a local file alone cannot block a merge. While it is on, GitHub refuses a merge into the base branch without the status, also from the Merge button, and refuses direct pushes to that branch. The command keeps its rule in a ruleset of its own, `CrewKit merge gate`, and leaves your other rulesets alone. It needs admin rights and, for a private repository, a GitHub plan with rulesets. Until you turn it on GitHub requires nothing, but an agent may still run `coord.py gate` to check the evidence.
 
+For a pull request without a claim, such as a framework sync, tell the agent that you approve it. It then runs `coord.py gate OWNER --pr PR --human-authorized --reason TEXT`, and the reason is shown on the pull request.
+
+When the evidence is refused, the status turns red, so an earlier pass on the same commit does not stay. A refusal because of the claim, the branch or unpushed work leaves the status as it was.
+
+Limits: the gate proves that reviews were recorded for this exact change, not that they were good, and it cannot tell which commit a test result belongs to. The status belongs to the commit, so another pull request with the same head shows it too. An agent with full access to your GitHub login could set the status itself.
+
 ### Checks that depend on the changed files
 
 A project can say in its own `.ai/project.json` what a change to certain files needs:
@@ -81,13 +87,12 @@ A project can say in its own `.ai/project.json` what a change to certain files n
 ]
 ```
 
-A path is a folder, a file or a Git pattern from the repository root, and `!` leaves paths out. With `check` the packet needs a verification entry that contains that name, has a stored result and is not marked as failed. With `security` the review cannot be recorded as `not needed`. `coord.py gate` refuses the merge otherwise, and `coord.py handover` asks for a missing check before the review and says whether a security review is required. Both read the settings of the primary checkout, so a task branch cannot remove a rule for itself. They match names in the record: they do not run the check. A path that no longer exists matches nothing and is not reported, so update the list when you rename a folder.
+A path is a file or a folder with everything in it, from the repository root and with `/`. `*` stands for any text, also across folders, and `!` leaves paths out. Upper and lower case count only in a `!` path. An update of a submodule counts for every path below it.
 
-For a pull request without a claim, such as a framework sync, tell the agent that you approve it. It then runs `coord.py gate OWNER --pr PR --human-authorized --reason TEXT`, and the reason is shown on the pull request.
+- With `check` the packet needs a verification entry with that name before the first `: ` and a passed result after it, such as `EventContractTests: exit 0, .ai/artifacts/12/contract.txt`.
+- With `security` the security review cannot be recorded as `not needed`.
 
-When the evidence is refused, the status turns red, so an earlier pass on the same commit does not stay. A refusal because of the claim, the branch or unpushed work leaves the status as it was.
-
-Limits: the gate proves that reviews were recorded for this exact change, not that they were good, and it cannot tell which commit a test result belongs to. The status belongs to the commit, so another pull request with the same head shows it too. An agent with full access to your GitHub login could set the status itself.
+`coord.py gate` refuses the merge otherwise. `coord.py handover` asks for a missing check before the review, also accepts `not run: NAME, REASON`, and says whether a security review is required. Both read the settings file of the primary checkout, so a task in its own worktree cannot remove a rule for itself; keep that checkout up to date. They read the record and do not run the check. A path that no longer exists matches nothing and is not reported, so update the list when you rename a folder.
 
 ## Antigravity CLI
 

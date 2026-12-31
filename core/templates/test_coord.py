@@ -168,6 +168,8 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual(self.handover()[0]["security_review"], "decide by delivery.md")
         self.change_checks(dict(paths=["gone.py"], check="Contract"), dict(paths=["moved.py"], security=True))
         self.assertIn("'Contract' (because of 'gone.py')", self.command("handover", "codex", "7").stderr)
+        self.change_checks(dict(paths=["move.py"], check="Contract"), dict(paths=["moved.py"], security=True))
+        self.assertIn("'Contract' (because of 'move.py')", self.command("handover", "codex", "7").stderr)
         self.packet.write_text(json.dumps(dict(self.good, verification=self.good["verification"] + ["not run: Contract, no Docker"])))
         self.assertEqual(self.handover()[0]["security_review"], "required")
 
@@ -1559,15 +1561,37 @@ Retry policy for refunds.
         self.change_checks(dict(paths=["other"], check="Unrelated"), dict(paths=["shared"], check="EventContractTests"))
         self.refused("'shared/events.py' changed, so verification needs a passed 'EventContractTests'")
         stored = ".ai/artifacts/7/result.txt"
-        for entry in ("not run: EventContractTests, no Docker", f"EventContractTests: failed, {stored}"):
+        for entry in ("not run: EventContractTests, no Docker", f"EventContractTests: failed, {stored}", f"EventContractTests: exit 1, {stored}", f"EventContractTests: exit code 134 {stored}",
+                      f"EventContractTests: 2 failed, 10 passed, {stored}", f"EventContractTests: not run, no Docker, {stored}", f"tests: EventContractTests: failed, {stored}",
+                      f"EventContractTests: {stored}", f"OldEventContractTests: exit 0, {stored}", f"unit: exit 0, EventContractTests skipped, {stored}",
+                      f"unit: exit 0, .ai/artifacts/7/../7/result.txt EventContractTests {stored}",
+                      dict(name="EventContractTests", exit="1", log=stored), dict(name="unit", exit=0, log=stored, note="without EventContractTests")):
             self.packet["verification"] = [f"tests: {stored}", entry]
             self.refused("needs a passed 'EventContractTests'")
         # A rule removed on the task branch still counts, because the primary checkout decides.
         (self.wt / ".ai/project.json").write_text("{}")
         self.refused("needs a passed 'EventContractTests'")
-        self.packet["verification"] = [f"eventcontracttests in identity: exit 0, {stored}"]
-        result = self.gate()
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for entry in (f"eventcontracttests in identity: exit 0, {stored}", f"dotnet test EventContractTests: 12 passed, 0 failed, {stored}", f"EventContractTests: passed, failed: 0, {stored}",
+                      dict(name="EventContractTests", exit_code=0, log=stored)):
+            with self.subTest(entry=entry):
+                self.packet["verification"] = [entry]
+                result = self.gate()
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_changed_paths_match_the_rules_as_written(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import coord
+        file, module = ":100644 100644 a b M", ":160000 160000 a b M"
+        for paths, name, entry, hit in ((["src"], "src/a/b.py", file, True), (["src/"], "src/a.py", file, True), (["src"], "src2/a.py", file, False), (["Src/Auth"], "src/auth/a.py", file, True),
+                                        (["src/*.Contracts"], "src/Shared.Contracts/a.cs", file, True), (["**/Migrations"], "Migrations/1.cs", file, True), (["**/Migrations"], "a/b/Migrations/1.cs", file, True),
+                                        (["app/[id]"], "app/[id]/page.tsx", file, True), (["src"], "src/\u2713 \udcff\n.py", file, True), (["lib/auth"], "lib", module, True), (["lib/auth"], "lib", file, False),
+                                        (["src", "!src/*.Tests"], "src/A.Tests/a.cs", file, False), (["src", "!src/*.tests"], "src/A.Tests/a.cs", file, True)):
+            with self.subTest(paths=paths, name=name):
+                self.change_checks(dict(paths=paths, check="X", security=True))
+                self.assertEqual(coord.change_needs(self.root, {name: entry}), (dict(X=name), name) if hit else ({}, None))
+        for text in ("null", "{}", '{"change_checks": null}'):
+            (self.root / ".ai/project.json").write_text(text)
+            self.assertEqual(coord.change_needs(self.root, {"a": file}), ({}, None))
 
     def test_gate_wants_a_security_review_for_sensitive_paths(self):
         self.gate_fixture("auth/login.py")
@@ -1586,10 +1610,12 @@ Retry policy for refunds.
     def test_gate_refuses_unclear_change_checks(self):
         self.gate_fixture()
         for rule in ("text", dict(paths="app.py", check="x"), dict(paths=[], check="x"), dict(paths=["!app.py"], check="x"), dict(paths=["app.py"]), dict(paths=["app.py"], check=" "),
-                     dict(paths=["app.py"], security=False), dict(paths=["app.py"], chek="x"), dict(paths=["/"], check="x"), dict(paths=["../out"], check="x")):
+                     dict(paths=["app.py"], security=False), dict(paths=["app.py"], chek="x"), *(dict(paths=[p], check="x") for p in ("/", "../out", "/app.py", "./app.py", "src\\a", "src//a", " app.py", ":(glob)app.py", "!", 7))):
             with self.subTest(rule=rule):
                 self.change_checks(rule)
                 self.refused("change_checks in .ai/project.json")
+                self.assertIn("state=failure", self.calls.read_text())
+                self.calls.unlink()
 
     def test_gate_needs_the_claim_the_branch_and_the_pushed_head(self):
         self.gate_fixture()

@@ -4,6 +4,7 @@ import hashlib
 import re
 import contextlib
 import datetime
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -658,37 +659,67 @@ def is_documentation(files):
                                for name, entry in files.items())
 
 
-def change_needs(root, wt, base, head):
-    """What change_checks in the project's own profile ask for this change: ({check: path}, path that needs security or None).
-    The profile comes from the primary checkout, so a task cannot drop a rule on its own branch."""
-    rules, checks, security = profile(root).get("change_checks", []), {}, None
-    wrong = "change_checks in .ai/project.json must be a list of {\"paths\": [PATH], \"check\": NAME} or {\"paths\": [PATH], \"security\": true}"
+def rule_path(path):
+    """A path of change_checks as (excluded, pattern), or None when it could never match as meant."""
+    if not isinstance(path, str):
+        return None
+    name = path.removeprefix("!").removesuffix("/")
+    if name != name.strip() or name.startswith(":") or "\\" in name or {"", ".", ".."} & set(name.split("/")):
+        return None
+    return path.startswith("!"), name
+
+
+def under(name, pattern):
+    """Whether a changed path is the file or lies in the folder that a pattern names. * also crosses folders."""
+    return name == pattern or name.startswith(pattern + "/") or any(
+        fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(name, p + "/*") for p in {pattern, pattern.removeprefix("**/")})
+
+
+def change_needs(root, files):
+    """What change_checks in the project's own profile ask for these changed paths: ({check: path}, path that needs security or None).
+    The profile comes from the primary checkout, so a task in a worktree cannot drop a rule on its own branch."""
+    rules, checks, security = (profile(root) or {}).get("change_checks"), {}, None
+    wrong = ValueError("change_checks in .ai/project.json must be a list of {\"paths\": [PATH], \"check\": NAME} or {\"paths\": [PATH], \"security\": true}, "
+                       "with paths from the repository root such as src/auth")
+    if rules is None:
+        return checks, security
     if not isinstance(rules, list):
-        raise ValueError(wrong)
+        raise wrong
     for rule in rules:
-        if not isinstance(rule, dict) or not rule.keys() <= {"paths", "check", "security"}:
-            raise ValueError(wrong)
-        paths, check = rule.get("paths"), rule.get("check")
-        if (not isinstance(paths, list) or not all(isinstance(p, str) and p.strip("!/ ") and ".." not in p.split("/") for p in paths) or all(p.startswith("!") for p in paths)
-                or not ("check" in rule or rule.get("security") is True) or rule.get("security", True) is not True
+        if not isinstance(rule, dict) or not {"paths"} < rule.keys() <= {"paths", "check", "security"} or not isinstance(rule["paths"], list):
+            raise wrong
+        paths, check = [rule_path(p) for p in rule["paths"]], rule.get("check")
+        if (None in paths or all(out for out, _ in paths) or rule.get("security", True) is not True
                 or "check" in rule and not (isinstance(check, str) and check.strip())):
-            raise ValueError(wrong)
-        # A plain path covers its folder by itself, a pattern only with the second form.
-        spec = [(":(top,exclude)" if p.startswith("!") else ":(top)") + p.removeprefix("!").rstrip("/") + tail
-                for p in paths for tail in (("", "/*") if re.search(r"[*?\[]", p) else ("",))]
-        code, out = gitc(wt, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}...{head}", "--", *spec)[:2]
-        if code:
-            raise ValueError("Git cannot match the paths of change_checks in .ai/project.json")
-        if hit := next(iter(out.splitlines()), None):
-            if check:
-                checks.setdefault(check.strip(), hit)
-            if rule.get("security"):
-                security = security or hit
+            raise wrong
+        for name, entry in sorted(files.items()):
+            # An update of a submodule can change anything below it.
+            module = "160000" in entry.lstrip(":").split()[:2]
+            if (any(not out and (under(name.casefold(), p.casefold()) or module and p.casefold().startswith(name.casefold() + "/")) for out, p in paths)
+                    and not any(out and under(name, p) for out, p in paths)):
+                if check:
+                    checks.setdefault(check.strip(), name)
+                if rule.get("security"):
+                    security = security or name
+                break
     return checks, security
 
 
-def names_check(entry, check):
-    return check.casefold() in " ".join(strings(entry)).casefold()
+def names_check(text, check):
+    return bool(re.search(r"(?<![\w-])" + re.escape(check) + r"(?![\w-])", text, re.I))
+
+
+def passed(entry, check):
+    """Whether an entry is about this check by its label, 'NAME: exit 0, PATH' or a name, check or command field, and says that it passed."""
+    if isinstance(entry, dict):
+        label = " ".join(str(entry.get(k) or "") for k in ("name", "check", "command"))
+        said = " ".join(f"exit {entry[k]}" for k in ("exit", "exit_code", "exitCode") if k in entry) + " " + " ".join(str(entry.get(k) or "") for k in ("result", "status"))
+    else:
+        label, _, said = " ".join(strings(entry)).partition(": ")
+    said = re.sub(r"\S*\.ai/artifacts/\S*", "", said)
+    bad = r"\bexit(ed)?(\s+(with\s+)?code)?\W*-?0*[1-9]|\b0*[1-9]\d*\s+(tests?\s+)?(failed|failures?|errors?)\b|(?<!\b0 )\b(failed|failure)\b(?!\W*0)|\bnot\s+(run|passed)\b|\bblocked\b"
+    return (names_check(label, check) and not failed(entry) and not re.search(bad, said, re.I)
+            and bool(re.search(r"\bexit(ed)?(\s+(with\s+)?code)?\W*0\b|\bpass(ed)?\b|\bok\b", said, re.I)))
 
 
 def failed(check):
@@ -736,9 +767,9 @@ def gate_evidence(root, record, head):
     docs_only, ran = is_documentation(files), [c for c in data["verification"] if not skipped(c)]
     reviews = data.get("reviews") if isinstance(data.get("reviews"), dict) else {}
     problems = [review_problem(n, reviews.get(n), wt, base, head, roots, docs_only) for n in ("reviewer", "security")]
-    checks, sensitive = change_needs(root, wt, base, head)
-    problems += [f"{path!r} changed, so verification needs a passed {check!r}" for check, path in checks.items()
-                 if not any(names_check(c, check) and not failed(c) for c in ran)]
+    checks, sensitive = change_needs(root, files)
+    problems += [f"{path!r} changed, so verification needs a passed {check!r}, for example '{check}: exit 0, .ai/artifacts/PATH'" for check, path in checks.items()
+                 if not any(passed(c, check) for c in ran)]
     if sensitive and isinstance(reviews.get("security"), str):
         problems.append(f"{sensitive!r} changed, so reviews.security cannot be 'not needed'")
     if not files:
@@ -1242,10 +1273,10 @@ def handover(root, records, args):
     listed, full = review_parts(wt, start, head)
     if not listed:
         raise ValueError("There is no change to review")
-    checks, sensitive = change_needs(root, wt, start, head)
-    missing = [f"{check!r} (because of {path!r})" for check, path in checks.items() if not any(names_check(c, check) for c in packet["verification"])]
+    checks, sensitive = change_needs(root, changes(wt, start, head))
+    missing = [f"{check!r} (because of {path!r})" for check, path in checks.items() if not any(names_check(" ".join(strings(c)), check) for c in packet["verification"])]
     if missing:
-        raise ValueError(f"This change needs more checks: {', '.join(missing)}. Run them and record each in verification under that name, or as 'not run: NAME, REASON'")
+        raise ValueError(f"This change needs more checks: {', '.join(missing)}. Run them and record each in verification as 'NAME: exit 0, .ai/artifacts/PATH', or as 'not run: NAME, REASON'")
     answer, written = dict(head=head, base=start, security_review="required" if sensitive else "decide by delivery.md"), [("review", start, full)]
     hidden = [x for x in listed if "NOT SHOWN" in x]
     if args.recheck:
