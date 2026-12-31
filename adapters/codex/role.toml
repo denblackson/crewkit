@@ -4,7 +4,7 @@
 # over explicit spawn values, then agent defaults, then parent settings. A new
 # model without a requested/configured effort may use its own default effort.
 # Use the model and effort pair in Automatic model routing in
-# .ai/policies/routing.md. Check the active inventory and effort support.
+# .ai/policies/model-routing.md. Check the active inventory and effort support.
 # Host inventory may differ from CLI. Use Medium for Advanced and Critical and
 # select Astra at Medium. The ceiling applies to effective settings, including
 # static roles, inheritance and fallback. Pause if eligible effective settings

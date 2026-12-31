@@ -642,9 +642,9 @@ DOCS = re.compile(r"(docs/.+|README)\.md", re.I)
 STEERING = re.compile(r"(^|/)(\.[^/]+/|(AGENTS|CLAUDE|GEMINI|SKILL)(\.[^/]*)?\.md$)", re.I)
 
 
-def changes(wt, base, commit):
-    """Every path a commit changes against the base branch, with modes and exact content on both sides."""
-    r = subprocess.run(["git", "--no-replace-objects", "-C", str(wt), "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}...{commit}", "--"],
+def changes(wt, base, commit, dots="..."):
+    """Every path a commit changes against the base branch, with modes and exact content on both sides. Two dots compare the commits directly."""
+    r = subprocess.run(["git", "--no-replace-objects", "-C", str(wt), "diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}{dots}{commit}", "--"],
                        capture_output=True, timeout=60)
     if r.returncode:
         raise ValueError(f"Git cannot compare {commit[:12]} with {base}. Fetch, then retry")
@@ -1064,11 +1064,194 @@ def report_main(args, root, directory, records):
         print(json.dumps(row(entry)))
 
 
+TASK_NAME = r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}"
+
+
+def own_packet(wt, agent, task):
+    """The task packet of this checkout as bytes and as an object, only when it names this owner, task and checkout."""
+    folder = wt / ".ai/tasks"
+    source = folder / (task + ".json")
+    for directory in (wt / ".ai", folder):
+        if is_boundary(directory, wt.stat().st_dev):
+            raise ValueError("Unsafe task directory")
+    if os.path.lexists(source) and (is_link(source) or not source.is_file() or source.stat().st_nlink != 1):
+        raise ValueError("Unsafe packet file")
+    if gitc(wt, "check-ignore", "-q", "--", source.relative_to(wt).as_posix())[0] != 0:
+        raise ValueError("Packet and checkpoint must be ignored and untracked")
+    if source.stat().st_size > 1_000_000:
+        raise ValueError("Oversize packet")
+    raw = source.read_bytes()
+    packet = json.loads(raw)
+    if not isinstance(packet, dict) or packet.get("owner") != agent:
+        raise ValueError("Packet owner mismatch")
+    if packet.get("task_id") is None or str(packet["task_id"]) != task or str(packet.get("issue", task)).lstrip("#") != task:
+        raise ValueError("Packet task mismatch")
+    checkout = packet.get("worktree")
+    if (not isinstance(checkout, str) or not Path(checkout).is_absolute()
+            or os.path.normcase(os.path.normpath(checkout)) != os.path.normcase(str(wt))):
+        raise ValueError("Packet belongs to another checkout")
+    return raw, packet
+
+
+PART = 30_000           # characters that one read returns whole in every provider, also under a 10,000 token output limit
+CACHE_MINUTES = 5       # how long a provider keeps a finished reviewer's context cheap to continue
+LARGE_REVIEW = 100_000  # characters of a full diff from which its reviewer's context is expensive to load again
+# Prose shrinks to its changed words. Commands, examples, security text and text that looks like the word marks stay a normal diff.
+NOT_PROSE = re.compile(r"`|~~~|<pre|\[-|-\]|\{\+|\+\}|^[-+ ](\t|    )|secur|auth|threat|privacy|permission|secret|token|passw", re.I | re.M)
+
+
+def packet_gaps(packet, roots):
+    """What another session would miss if it had to go on from this packet alone."""
+    def said(key):
+        return any(s.strip() for s in strings(packet.get(key)))
+
+    gaps = [f"{k} is empty" for k in ("objective", "requirements_refs", "next_action") if not said(k)]
+    if not said("approved_decisions"):
+        gaps.append("approved_decisions is empty (write 'none: REASON' if nothing was decided)")
+    if not skills_recorded(packet.get("skills")):
+        gaps.append("skills does not say 'NAME: loaded', 'NAME: not loaded: REASON' or 'none: REASON'")
+    checks = packet.get("verification")
+    if not isinstance(checks, list) or not checks:
+        return gaps + ["verification is empty"]
+    gaps += [f"verification has no stored .ai/artifacts result and no 'not run: REASON' for {' '.join(strings(c))[:80]!r}"
+             for c in checks if not skipped(c) and not stored_result(c, roots)][:5]
+    ran = [c for c in checks if not skipped(c)]
+    if ran and all(failed(c) for c in ran):
+        gaps.append("verification has no check that ran and passed")
+    return gaps
+
+
+def review_parts(wt, start, end, only=None):
+    """The change between two commits, with the list of its paths first, in parts that one read returns whole.
+    Every path is listed, and one whose content is left out says so."""
+    show = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "-M")
+
+    def run(*args):
+        r = subprocess.run(["git", "--no-replace-objects", "-c", "core.quotepath=false", "-C", str(wt), *show, *args], capture_output=True, timeout=60)
+        if r.returncode:
+            raise ValueError("Git cannot build the review diff: " + r.stderr.decode("utf-8", "replace").strip()[:200])
+        return r.stdout.decode("utf-8", "surrogateescape")
+
+    fields, entries = iter(run("--name-status", "-z", start, end, "--").split("\0")), []
+    for status in fields:
+        if status:
+            entries.append((status, [next(fields) for _ in range(2 if status[0] in "RC" else 1)]))
+    listed, blocks = [], []
+    for status, names in entries:
+        if only is not None and not only & set(names):
+            continue
+        name, spec, note = names[-1], [":(literal,top)" + n for n in names], ""
+        text = run(start, end, "--", *spec)
+        if not text or re.search(r"^(Binary files .* differ|GIT binary patch)$", text, re.M) and "\n@@ " not in text:
+            note = " (CONTENT NOT SHOWN: binary, or marked as binary)"
+        elif any(SECRET_STRONG.match(Path(n).name) and not TEMPLATE_NAME.search(n) and not n.endswith(".json") for n in names):
+            note = " (CONTENT NOT SHOWN: the name looks like a secret)"
+        elif DOCS.fullmatch(name) and not STEERING.search(name) and not NOT_PROSE.search(name + "\n" + text.partition("\n@@")[2]):
+            text, note = run("-U0", "--word-diff=plain", start, end, "--", *spec), " (changed words only)"
+        listed.append(" ".join(f"{status} {' -> '.join(names)}{note}".splitlines()))
+        if "NOT SHOWN" not in note:
+            blocks.append(text)
+    parts = [""]
+    for text in ["".join(f"# {x}\n" for x in listed) + "\n", *blocks]:
+        if parts[-1] and len(parts[-1]) + len(text) > PART:
+            parts.append("")
+        for line in text.splitlines(keepends=True):
+            if parts[-1] and len(parts[-1]) + len(line) > PART:
+                parts.append("")
+            while len(line) > PART:
+                parts[-1] += line[:PART]
+                parts.append("")
+                line = line[PART:]
+            parts[-1] += line
+    return listed, [x for x in parts if x]
+
+
+def handover(root, records, args):
+    """Check that the packet can carry the task on, then write the review files of the committed change."""
+    wt, task = Path(git("rev-parse", "--show-toplevel")).resolve(), args.task
+    if not re.fullmatch(TASK_NAME, task):
+        raise ValueError("Invalid task filename")
+    os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")       # local objects only, and the index stays as it is
+    roots = [wt, root]
+    raw, packet = own_packet(wt, args.agent, task)
+    for claim in (r for r in records.values() if same_path(r["worktree"], wt) or str(r["issue"]) == task):
+        if (claim["agent"] != args.agent or str(claim["issue"]) != task or not same_path(claim["worktree"], wt)
+                or git("branch", "--show-current") != claim["branch"]):
+            raise ValueError("Handover owner, issue, checkout or branch differs from the claim")
+        latest = latest_packet(root, claim)
+        if not latest or latest[2] is None or latest[1].read_bytes() != raw:
+            raise ValueError("Reconcile the latest task packet in the task checkout first")
+    gaps = packet_gaps(packet, roots)
+    if gaps:
+        raise ValueError(f"The packet .ai/tasks/{task}.json cannot carry this task on yet: {'; '.join(gaps)}. Complete it, then rerun handover")
+    code, dirty = gitc(wt, "-c", "core.fsmonitor=false", "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none")[:2]
+    if code:
+        raise ValueError("Git cannot tell whether the checkout is clean")
+    if dirty:
+        raise ValueError("Commit the change first: the review files show commits only. If you may not commit, hand over the diff as delivery.md describes")
+    folder = wt / ".ai/artifacts" / task
+    for directory in (folder.parent, folder):
+        if os.path.lexists(directory) and is_boundary(directory, wt.stat().st_dev):
+            raise ValueError("Unsafe artifact directory")
+    if gitc(wt, "check-ignore", "-q", "--", (folder / "x").relative_to(wt).as_posix())[0] != 0:
+        raise ValueError(".ai/artifacts must be ignored by Git")
+
+    head = git("rev-parse", "HEAD")
+    base = (profile(root) or {}).get("base") or packet.get("base_sha")
+    start = "" if not isinstance(base, str) or base.startswith("-") else gitc(wt, "merge-base", base, "HEAD")[1].strip()
+    if not start:
+        raise ValueError(f"The base {base!r} is no commit here. Fetch it, or set base in .ai/project.json")
+    listed, full = review_parts(wt, start, head)
+    if not listed:
+        raise ValueError("There is no change to review")
+    answer, written = dict(head=head, base=start), [("review", start, full)]
+    hidden = [x for x in listed if "NOT SHOWN" in x]
+    if args.recheck:
+        entry = (packet.get("reviews") or {}).get(args.recheck) if isinstance(packet.get("reviews"), dict) else None
+        where = f"reviews.{args.recheck}"
+        if not isinstance(entry, dict) or not isinstance(entry.get("commit"), str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", entry["commit"]):
+            raise ValueError(f"{where} in the packet needs the verdict, the full SHA the reviewer read as commit, and the saved verdict as result")
+        since = entry["commit"]
+        if gitc(wt, "cat-file", "-e", since + "^{commit}")[0]:
+            raise ValueError(f"{where}.commit is no commit here. Run handover without --recheck for a new review")
+        name = entry.get("result")
+        saved = [r / name for r in roots if isinstance(name, str) and re.fullmatch(r"\.ai/artifacts/[^:]+", name) and ".." not in Path(name).parts and stored_result(name, [r])]
+        if not saved or not saved[0].is_file():
+            raise ValueError(f"{where}.result does not name a stored file as .ai/artifacts/PATH")
+        before, after = changes(wt, base, since), changes(wt, base, head)
+        moved = {p for p in before.keys() | after.keys() if before.get(p) != after.get(p)}
+        names, hunks = review_parts(wt, since, head, moved)
+        if not moved:
+            raise ValueError(f"Nothing changed after {where}.commit")
+        # The gate also asks for a recheck of a path that only the base changed. It has no lines here, so name it.
+        unseen = moved - changes(wt, since, head, "..").keys()
+        base_only = sorted(p.encode("utf-8", "backslashreplace").decode() for p in unseen)
+        minutes, size = max(0, int((now().timestamp() - saved[0].stat().st_mtime) / 60)), sum(map(len, full))
+        fresh = minutes >= CACHE_MINUTES and size >= LARGE_REVIEW
+        answer.update(since=since, moved_by_base_only=base_only, cheaper="fresh reviewer" if fresh else "same reviewer",
+                      note=f"By cost only: verdict saved {minutes} min ago, full diff {size} characters. Where delivery.md requires a fresh reviewer, use one")
+        written = [("changes", since, hunks)] + (written if fresh else [])
+        hidden = [x for x in names + (listed if fresh else []) if "NOT SHOWN" in x]
+        listed = names
+    folder.mkdir(parents=True, exist_ok=True)
+    cycle = 1 + max((int(m[1]) for p in folder.iterdir() if (m := re.match(r"handover-(\d+)-", p.name))), default=0)
+    files = []
+    for kind, origin, parts in written:
+        for number, text in enumerate(parts, 1):
+            path = folder / f"handover-{cycle}-{kind}-{number}.diff"
+            with open(path, "x", encoding="utf-8", errors="backslashreplace", newline="\n") as handle:
+                handle.write(f"# {kind} of {task}, part {number} of {len(parts)}, {origin} to {head}\n{text}")
+            files.append(path.relative_to(wt).as_posix())
+    answer.update(files=files, changed_paths=len(listed), not_shown=sorted(set(hidden)),
+                  failed_checks=[" ".join(strings(c))[:120] for c in packet["verification"] if failed(c)][:5])
+    print(json.dumps(answer, indent=2))
+
+
 def checkpoint(root, records, args):
     """Render only owner-curated notes. The JSON packet remains authoritative."""
     wt = Path(git("rev-parse", "--show-toplevel")).resolve()
     task = args.task
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}", task):
+    if not re.fullmatch(TASK_NAME, task):
         raise ValueError("Invalid task filename")
     claims = [r for r in records.values() if same_path(r["worktree"], wt)]
     config = profile(root)
@@ -1083,33 +1266,17 @@ def checkpoint(root, records, args):
             raise ValueError("Checkpoint owner, issue or branch differs from claim")
 
     folder = wt / ".ai/tasks"
-    source = folder / (task + ".json")
-    target = folder / (task + ".compact.md")
-    for directory in (wt / ".ai", folder):
-        if is_boundary(directory, wt.stat().st_dev):
-            raise ValueError("Unsafe task directory")
-    for path in (source, target):
-        if os.path.lexists(path) and (is_link(path) or not path.is_file() or path.stat().st_nlink != 1):
-            raise ValueError("Unsafe checkpoint file")
-        if gitc(wt, "check-ignore", "-q", "--", path.relative_to(wt).as_posix())[0] != 0:
-            raise ValueError("Packet and checkpoint must be ignored and untracked")
-
-    if source.stat().st_size > 1_000_000 or target.exists() and target.stat().st_size > 32_000:
-        raise ValueError("Oversize packet or checkpoint")
-    raw = source.read_bytes()
+    source, target = folder / (task + ".json"), folder / (task + ".compact.md")
+    if os.path.lexists(target):
+        if is_link(target) or not target.is_file() or target.stat().st_nlink != 1 or target.stat().st_size > 32_000:
+            raise ValueError("Unsafe or oversize checkpoint file")
+    if gitc(wt, "check-ignore", "-q", "--", target.relative_to(wt).as_posix())[0] != 0:
+        raise ValueError("Packet and checkpoint must be ignored and untracked")
+    raw, packet = own_packet(wt, args.agent, task)
     if claims:
         latest = latest_packet(root, claim)
         if not latest or (latest[1] != source and (latest[2] is None or latest[1].read_bytes() != raw)):
             raise ValueError("Reconcile the latest task packet in the task checkout first")
-    packet = json.loads(raw)
-    if not isinstance(packet, dict) or packet.get("owner") != args.agent:
-        raise ValueError("Packet owner mismatch")
-    if packet.get("task_id") is None or str(packet["task_id"]) != task or str(packet.get("issue", task)).lstrip("#") != task:
-        raise ValueError("Packet task mismatch")
-    checkout = packet.get("worktree")
-    if (not isinstance(checkout, str) or not Path(checkout).is_absolute()
-            or os.path.normcase(os.path.normpath(checkout)) != os.path.normcase(str(wt))):
-        raise ValueError("Packet belongs to another checkout")
     notes = packet.get("compact_notes")
     if not isinstance(notes, str) or not notes.strip() or len(notes) > 4000:
         raise ValueError("Provide 1 to 4000 characters of sanitized compact_notes in the packet")
@@ -1157,6 +1324,10 @@ def main():
     note.add_argument("agent")
     note.add_argument("task", help="Packet filename stem, issue number for a claimed task")
     note.add_argument("--check", action="store_true", help="Verify note against packet and HEAD")
+    p = commands.add_parser("handover", help="Check the packet and write the review files before a review")
+    p.add_argument("agent")
+    p.add_argument("task", help="Packet filename stem")
+    p.add_argument("--recheck", choices=("reviewer", "security"), help="Later cycle: write what changed after the review recorded in the packet")
     workspace = commands.add_parser("workspace", help="Resolve or allocate a project-scoped temporary directory")
     workspace.add_argument("kind", choices=WORKSPACE_KINDS)
     workspace.add_argument("task", nargs="?")
@@ -1217,6 +1388,8 @@ def main():
     path = directory / "active.json"
     if args.cmd == "checkpoint" and not directory.exists():
         return checkpoint(root, {}, args)
+    if args.cmd == "handover":
+        return handover(root, load(path) if path.exists() else {}, args)
     if args.cmd == "list":
         # Registry replacements are atomic. A lookup needs neither a lock nor write access.
         try:

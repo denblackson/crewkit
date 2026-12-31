@@ -6,7 +6,7 @@
 # CLAUDE_CODE_SUBAGENT_MODEL or inherit. Forced model and effort environment
 # settings and managed allowlists can override or substitute the selection.
 # Use the Claude tier and effort guidance in Automatic model routing in
-# .ai/policies/routing.md. Check active availability and effort support.
+# .ai/policies/model-routing.md. Check active availability and effort support.
 # Use Opus at Medium for Advanced and Critical. The ceiling applies to effective
 # settings, including static roles, inheritance and fallback. Pause if eligible
 # effective settings or the assignment's requirements cannot be satisfied

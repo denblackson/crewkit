@@ -88,9 +88,18 @@ def render(c,profile):
     model_routing = ''
     if profile.get('automatic_model_routing') is True:
         model_routing = ('\nThe owner enabled automatic model routing for this project. Apply Automatic model '
-                         'routing in .ai/policies/routing.md before launching a fresh Task chat or assigning a '
-                         'necessary native subagent. Preserve explicit overrides and all existing gates.\n')
-    add('AGENTS.md',read(T/'AGENTS.md').replace('@@EXECUTION@@',frag)+'\n'+read(F/'core/roles/first-mate.md')+'\nUse applicable .ai/profiles files. The framework checkout is machine-local: set CREWKIT_HOME, or git config crewkit.home, to its path.\n'+model_routing)
+                         'routing in .ai/policies/routing.md before assigning a necessary native subagent, and '
+                         'in .ai/policies/model-routing.md before launching a fresh Task chat. '
+                         'Preserve explicit overrides and all existing gates.\n')
+    codex_wait = ''
+    if 'codex' in prov:
+        codex_wait = ('\nCodex only: wait for a long command (build, tests, lint, browser check) inside one exec call instead of '
+                      'polling it. Start the script with // @exec: {"yield_time_ms": 300000}, call exec_command with yield_time_ms '
+                      '30000 and, while the result has a session_id, call write_stdin with empty chars and yield_time_ms 300000 in '
+                      'the same script. Start commands that may run together in that script too, and save the packet there. If exec '
+                      'still returns a running cell, call wait with yield_time_ms 300000. Inspect a command that is silent for 15 '
+                      'minutes. Without these tools use the longest wait yours allow.\n')
+    add('AGENTS.md',read(T/'AGENTS.md').replace('@@EXECUTION@@',frag)+'\n'+read(F/'core/roles/first-mate.md')+'\nUse applicable .ai/profiles files. The framework checkout is machine-local: set CREWKIT_HOME, or git config crewkit.home, to its path.\n'+codex_wait+model_routing)
     if 'claude' in prov:
         add('CLAUDE.md',read(F/'adapters/claude/CLAUDE.md'))
         add('.claude/CLAUDE.md','Follow root AGENTS.md and .ai/engineering.md.\n')

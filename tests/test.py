@@ -43,7 +43,7 @@ class Suite(unittest.TestCase):
         """Static policy and adapter contract; executes neither provider."""
         self.cli('prepare')
         self.cli('bootstrap')
-        routing = (self.p/'.ai/policies/routing.md').read_text(encoding='utf8')
+        routing = (self.p/'.ai/policies/model-routing.md').read_text(encoding='utf8')
         delivery = (self.p/'.ai/policies/delivery.md').read_text(encoding='utf8')
         for rule in (
             'when the user explicitly opts in for the project, session or assignment',
@@ -80,9 +80,9 @@ class Suite(unittest.TestCase):
             self.assertIn(rule, routing)
         for rule in ('resolved model and effort', 'missing runtime evidence unverified',
                      'static configuration checks distinct from execution evidence',
-                     'do not send a separate model-routing notification',
-                     'Never substitute self-review for required independence'):
-            self.assertIn(rule, delivery)
+                     'do not send a separate model-routing notification'):
+            self.assertIn(rule, routing)
+        self.assertIn('Never substitute self-review for required independence', delivery)
         tiers = [line for line in routing.splitlines() if line.startswith(('| Balanced |', '| Advanced |'))]
         self.assertEqual(len(tiers), 2)
         self.assertIn('routine independent review', tiers[0])
@@ -532,7 +532,7 @@ class Defects(unittest.TestCase):
 class Routes(unittest.TestCase):
     """Discussion routes: one policy source, governed skills actually installed."""
     def test_routing_and_governance(self):
-        r=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        r=(F/'core/policies/discussion.md').read_text(encoding='utf8')
         for need in ('# Discussion routes','Route A','Route B, `grilling`','Route C, `grill-with-docs`','never by task size','Escalation','do not restart or repeat answered questions','never rewrite an approved decision','the objective consequences that follow from it','a new requirement, guarantee, ordering, limit or commitment the user did not approve is a question, not a record','`grill-me` duplicates `grilling`'):self.assertIn(need,r)
         gov=json.loads((F/'skill-governance.json').read_text(encoding='utf8'))['skills']
         for n in ('grilling','grill-with-docs','domain-modeling'):self.assertEqual(gov[n][0],'required')
@@ -841,7 +841,7 @@ class TaskChats(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
             for a in ('prepare','bootstrap'):subprocess.run([sys.executable,A,a,str(p)],check=True,capture_output=True)
-            agents,flow,routing=[(p/f).read_text(encoding='utf8') for f in ('AGENTS.md','.ai/WORKFLOW.md','.ai/policies/routing.md')]
+            agents,flow,routing,models=[(p/f).read_text(encoding='utf8') for f in ('AGENTS.md','.ai/WORKFLOW.md','.ai/policies/routing.md','.ai/policies/model-routing.md')]
         self.assertIn('Task chats in .ai/WORKFLOW.md',agents);self.assertIn('Never spawn yourself as a subagent',agents);self.assertIn('If you replaced another agent in this chat or resume its task, follow Recovery',agents);self.assertIn("take over any other reservation only with the user's authorization",agents)
         rules=flow.split('# Task chats\n')[1].split('\n# ')[0]
         for need in ('start no other task chat','never adds a permission that the user did not give','reserves with its own slug','runs the required reviews',
@@ -852,11 +852,11 @@ class TaskChats(unittest.TestCase):
                      'A chat that changes no files needs no worktree', 'packet is the completion record',
                      'apply to Multi AI. In Single AI','First Mate changes no files until it has ended',
                      'existing approval and verification records', 'publication, merging or deployment only where they were said about this task','the one completion notice','task and report ID with location','If the notice was sent before the merge','no agent or command running','refuses every ignored file'):self.assertIn(need,rules)
-        self.assertIn('Automatic model routing in core/policies/routing.md', rules)
+        self.assertIn('Automatic model routing in core/policies/model-routing.md', rules)
         self.assertIn('before selecting a launch path', rules)
         self.assertIn('the eligible settings to apply before the first turn', rules)
         self.assertIn('Pause the affected assignment if eligible effective settings cannot be established', rules)
-        launch = routing.split('# Automatic model routing\n')[1].split('\n# ')[0]
+        launch = models.split('# Automatic model routing\n')[1].split('\n# ')[0]
         for need in ('before the first turn', 'exact revision, target, successful prerequisite checks',
                      'Critical capability floor for production work', 'settings and independence',
                      'If rollout eligibility or authority is uncertain, pause', 'no publication or deployment authority',
@@ -960,6 +960,41 @@ class SkillTableAndReviewOrder(unittest.TestCase):
             parts=[delivery.index(x) for x in ('Order it: acceptance criteria','then the diff','then verification results',"last the author's explanation")];self.assertEqual(parts,sorted(parts))
             for role in ('reviewer','security'):
                 for f in (f'.claude/agents/{role}.md',f'.codex/agents/{role}.toml'):self.assertIn("before you read the author's explanation",read(f),f)
+
+class RulesOnDemand(unittest.TestCase):
+    """The rules every task reads stay short, and every file with rules for one situation can be found from them (static wording)."""
+    FILES=('discussion.md','code-graph.md','model-routing.md','workspace.md')
+    def read(self,name):return (F/'core/policies'/name).read_text(encoding='utf8')
+    def test_core_names_every_file_and_stays_short(self):
+        self.assertEqual({p.name for p in (F/'core/policies').glob('*')},{'routing.md','delivery.md',*self.FILES})
+        table=self.read('routing.md').split('# Rules to read when they apply\n')[1].split('\n# ')[0]
+        for name in self.FILES:self.assertIn(f'| {name} |',table)
+        for need in ('Do not read them at the start of a task','read it when you are unsure','never a reason to skip its rule','A Careful or Critical route needs discussion.md and code-graph.md before design',"context.evidence_refs"):self.assertIn(need,table)
+        self.assertLess(len(self.read('routing.md'))+len(self.read('delivery.md')),25000)
+    def test_moved_rules_keep_their_gates(self):
+        ws=self.read('workspace.md')
+        for need in ('# Merge gate','before every authorized merge of a pull request','# Temporary workspace','# Cleanup','Never use global prune, force deletion or broad globs','the security rule under Evidence and permissions in delivery.md','require explicit authorization'):self.assertIn(need,ws)
+        d=self.read('delivery.md')
+        for need in ('Read .ai/policies/workspace.md before you create','before every merge of a pull request and before any cleanup','no pull request is merged without the gate command','coord.py handover OWNER TASK','Cost never decides against the rules above','go on without waiting'):self.assertIn(need,d)
+    def test_short_model_case_matches_the_table(self):
+        row=next(l for l in self.read('model-routing.md').splitlines() if l.startswith('| Balanced |')).split('|')
+        short=self.read('routing.md').split('# Automatic model routing\n')[1].split('\n# ')[0]
+        self.assertIn(f'Codex {row[3].strip()} {row[4].strip()}',short)
+        self.assertIn('Sonnet for Simple and Balanced',self.read('model-routing.md'));self.assertIn('Claude Sonnet medium',short)
+        self.assertIn('prefer gemini-4-neon-medium',self.read('model-routing.md'));self.assertIn('gemini-4-neon-medium',short)
+        for need in ("Applies only after the user's explicit opt-in for the project (AGENTS.md states it), the session or the assignment",'a requested model alone is insufficient','establish eligible effective settings','mark missing runtime evidence unverified','never authorize a change of model','no delegation permission','security, Careful or Critical work','No nested CLI sessions'):self.assertIn(need,short)
+    def test_files_and_codex_wait_rule_reach_projects(self):
+        for providers,expected in ((['codex','claude'],True),(['claude'],False)):
+            with self.subTest(providers=providers),tempfile.TemporaryDirectory() as t:
+                p=Path(t)/'p';subprocess.run(['git','init','-q',str(p)],check=True)
+                run=lambda a:subprocess.run([sys.executable,A,a,str(p)],check=True,capture_output=True)
+                run('prepare');(p/'.ai').mkdir(exist_ok=True)
+                (p/'.ai/project.json').write_text(json.dumps(dict(name='p',profiles=['base'],skills=[],providers=providers)))
+                run('bootstrap')
+                for name in self.FILES:self.assertEqual((p/'.ai/policies'/name).read_text(encoding='utf8').strip(),self.read(name).strip())
+                agents=(p/'AGENTS.md').read_text(encoding='utf8')
+                self.assertEqual('Codex only: wait for a long command' in agents,expected)
+                self.assertEqual('"yield_time_ms": 300000' in agents,expected)
 
 class ReportsPolicy(unittest.TestCase):
     """Cross-session reports: rules, procedure and chat prompts (static; the lifecycle itself is tested in test_coord.py)."""
@@ -1262,7 +1297,7 @@ class GraphRouting(unittest.TestCase):
         scripts=self.t/'fw/scripts';shutil.copytree(F/'scripts',scripts,ignore=shutil.ignore_patterns('__pycache__'))
         return scripts
     def test_policy_routes_the_graph(self):
-        routing=(F/'core/policies/routing.md').read_text(encoding='utf8')
+        routing=(F/'core/policies/code-graph.md').read_text(encoding='utf8')
         for need in ('# Code graph','strongly recommended before removing or renaming an event','Skip it for styling','python .ai/scripts/graph.py','Never treat a stale, missing or unavailable graph as evidence','Never conclude from it that no consumer','Graph: available yes/no'):self.assertIn(need,routing)
         for role in ('explorer','architect','reviewer','security','backend','frontend','first-mate'):self.assertIn('graph',(F/'core/roles'/f'{role}.md').read_text(encoding='utf8').lower(),role)
         self.assertIn('Graph tool-evidence line',(F/'core/policies/delivery.md').read_text(encoding='utf8'))

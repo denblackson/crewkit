@@ -106,6 +106,211 @@ class RegistryTest(unittest.TestCase):
         target.unlink()
         self.assertEqual(primary.read_bytes(), source.read_bytes())
 
+    def commit_all(self, message):
+        self.git("add", "-A")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", message)
+        return self.head()
+
+    def head(self):
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=self.root, text=True).strip()
+
+    def put(self, files):
+        for name, data in files.items():
+            (self.root / name).parent.mkdir(exist_ok=True)
+            (self.root / name).write_bytes(data.encode() if isinstance(data, str) else data)
+
+    def handover_fixture(self):
+        """A committed base, a complete packet, and a committed change of every kind."""
+        (self.root / ".git/info/exclude").write_text("/.ai/\n*.local\n")
+        self.git("config", "core.autocrlf", "false")
+        self.put({"a.py": "old = 1\n", "docs/guide.md": "The old word stays here.\n", "docs/run.md": "Run `old` now.\n", "gen/x.cs": "old\n", "gone.py": "bye\n",
+                  "move.py": "".join(f"row {i}\n" for i in range(50)), "win.txt": "one\r\ntwo\r\n", "run.sh": "echo\n", "pic.bin": b"\0\1", "other.py": "base = 1\n"})
+        self.fork = self.commit_all("base")
+        self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        self.put({".ai/artifacts/t.log": "ok"})
+        self.packet, _ = self.note_packet(self.root)
+        self.good = dict(owner="codex", task_id=7, worktree=str(self.root), objective="Do it", requirements_refs=["#7"], approved_decisions=["none: small"],
+                         skills=["none: no domain"], verification=["unit: exit 0 .ai/artifacts/t.log"], next_action="review")
+        self.packet.write_text(json.dumps(self.good))
+        self.put({"a.py": "new = 2\n", "docs/guide.md": "The new word stays here.\n", "docs/run.md": "Run `new` now.\n", "gen/x.cs": "generated = 5\n",
+                  "added \u2713.py": "fresh = 3\n", "prod.key": "PRIVATE_VALUE\n", "win.txt": "one\r\nTWO\r\n", "pic.bin": b"\0\2",
+                  "marked.py": "hidden = 6\n", ".gitattributes": "gen/** linguist-generated\nmarked.py -diff\n"})
+        (self.root / "gone.py").unlink()
+        (self.root / "move.py").rename(self.root / "moved.py")
+        self.git("update-index", "--chmod=+x", "run.sh")
+        self.git("config", "core.filemode", "false")
+        return self.commit_all("change")
+
+    def handover(self, *options):
+        result = self.command("handover", "codex", "7", *options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        texts = [(self.root / f).read_bytes().decode() for f in data["files"]]
+        return data, "".join(x.partition("\n")[2] for x in texts)
+
+    def test_handover_writes_the_review_files(self):
+        head = self.handover_fixture()
+        index = (self.root / ".git/index").read_bytes()
+        data, text = self.handover()
+        for need in ("+new = 2", "[-old-]{+new+}", "+Run `new` now.", "+fresh = 3", "-bye", "+generated = 5", "+TWO\r\n", "move.py -> moved.py", "new mode 100755",
+                     "docs/guide.md (changed words only)", "gen/** linguist-generated"):
+            self.assertIn(need, text)
+        self.assertNotIn("PRIVATE_VALUE", text)
+        self.assertEqual([x.split(" (")[0] for x in data["not_shown"]], ["A marked.py", "A prod.key", "M pic.bin"])
+        for entry in data["not_shown"]:
+            self.assertIn(f"# {entry}\n", text)
+        self.assertEqual((data["head"], data["base"], data["changed_paths"]), (head, self.fork, 13))
+        self.assertEqual((self.root / ".git/index").read_bytes(), index)
+        self.assertFalse(set(data["files"]) & set(self.handover()[0]["files"]))
+
+    def test_handover_names_a_submodule_that_git_is_told_to_ignore(self):
+        self.handover_fixture()
+        self.put({".gitmodules": '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n'})
+        self.git("add", ".gitmodules")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.fork},lib")
+        (self.root / "lib").mkdir()
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "module")
+        _, text = self.handover()
+        self.assertIn("# A lib\n", text)
+        self.assertIn(f"+Subproject commit {self.fork}", text)
+
+    def test_handover_splits_a_large_change_without_losing_text(self):
+        self.handover_fixture()
+        self.put({"big.py": "".join(f"line_{i} = {i}\n" for i in range(9000)) + "x" * 70_000 + "\n",
+                  **{f"many/{'long_name_' * 8}{i}.py": f"many = {i}\n" for i in range(400)}})
+        self.commit_all("large")
+        data, text = self.handover()
+        self.assertGreater(len(data["files"]), 10)
+        self.assertTrue(all((self.root / f).stat().st_size < 31_000 for f in data["files"]))
+        for i in range(9000):
+            self.assertIn(f"+line_{i} = {i}\n", text)
+        for i in range(400):
+            self.assertIn(f"+many = {i}\n", text)
+        self.assertIn("x" * 70_000, text)
+
+    def test_handover_refuses_an_incomplete_packet(self):
+        self.handover_fixture()
+        for key, value, need in (("objective", " ", "objective is empty"), ("requirements_refs", [""], "requirements_refs is empty"),
+                                 ("approved_decisions", [], "none: REASON"), ("skills", ["create-feature"], "NAME: loaded"),
+                                 ("verification", [], "verification is empty"), ("verification", ["unit passed"], "'unit passed'"),
+                                 ("verification", ["unit: failed .ai/artifacts/t.log"], "no check that ran and passed"),
+                                 ("next_action", None, "next_action is empty"), ("owner", "claude", "owner mismatch")):
+            with self.subTest(key=key, value=value):
+                self.packet.write_text(json.dumps(dict(self.good, **{key: value})))
+                result = self.command("handover", "codex", "7")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(need, result.stderr)
+        self.packet.write_text(json.dumps(self.good))
+        self.put({"loose.py": "x\n"})
+        self.assertIn("Commit the change first", self.command("handover", "codex", "7").stderr)
+        (self.root / "loose.py").unlink()
+        self.git("update-ref", "-d", "refs/remotes/origin/develop")
+        self.assertIn("is no commit here", self.command("handover", "codex", "7").stderr)
+        self.packet.unlink()
+        self.assertNotEqual(self.command("handover", "codex", "7").returncode, 0)
+        self.assertFalse((self.root / ".ai/artifacts/7").exists())
+
+    def test_handover_recheck_shows_what_changed_after_the_recorded_review(self):
+        self.handover_fixture()
+        self.put({"big.py": "value = 1\n" * 12_000})
+        (self.root / "prod.key").unlink()
+        reviewed = self.commit_all("first")
+        self.put({".ai/artifacts/verdict.md": "changes needed"})
+        entry = dict(verdict="changes needed", commit=reviewed, result=".ai/artifacts/verdict.md")
+        self.packet.write_text(json.dumps(dict(self.good, reviews=dict(reviewer=entry, security=None))))
+        self.assertIn("Nothing changed", self.command("handover", "codex", "7", "--recheck", "reviewer").stderr)
+        self.assertIn("reviews.security", self.command("handover", "codex", "7", "--recheck", "security").stderr)
+        # The base moves on and is merged: its own files are not part of the recheck.
+        self.git("checkout", "-q", "-b", "upstream", self.fork)
+        self.put({"other.py": "upstream = 9\n"})
+        self.commit_all("upstream")
+        self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        self.git("checkout", "-q", "-")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "-q", "--no-edit", "upstream")
+        self.put({"a.py": "fixed = 4\n"})
+        self.commit_all("fix")
+        data, text = self.handover("--recheck", "reviewer")
+        self.assertEqual((data["since"], data["cheaper"], data["changed_paths"]), (reviewed, "same reviewer", 1))
+        self.assertIn("+fixed = 4", text)
+        for never in ("+value = 1", "upstream = 9"):
+            self.assertNotIn(never, text)
+        os.utime(self.root / ".ai/artifacts/verdict.md", (1_700_000_000, 1_700_000_000))
+        data, text = self.handover("--recheck", "reviewer")
+        self.assertEqual(data["cheaper"], "fresh reviewer")
+        self.assertIn("+value = 1", text)
+        self.assertIn("Where delivery.md requires a fresh reviewer", data["note"])
+        self.assertEqual(data["not_shown"], ["A marked.py (CONTENT NOT SHOWN: binary, or marked as binary)", "M pic.bin (CONTENT NOT SHOWN: binary, or marked as binary)"])
+        self.assertEqual(data["moved_by_base_only"], [])
+        self.assertEqual(data["changed_paths"], 1)
+        for bad in (dict(entry, commit=reviewed[:12]), dict(entry, commit="--help"), dict(entry, commit="0" * 40), dict(entry, result="docs/guide.md"),
+                    dict(entry, result=".ai/artifacts/../../docs/guide.md"), "approve"):
+            self.packet.write_text(json.dumps(dict(self.good, reviews=dict(reviewer=bad))))
+            self.assertNotEqual(self.command("handover", "codex", "7", "--recheck", "reviewer").returncode, 0, bad)
+
+    def test_handover_recheck_names_a_path_that_only_the_base_moved(self):
+        self.handover_fixture()
+        reviewed = self.head()
+        self.put({".ai/artifacts/verdict.md": "ok"})
+        self.packet.write_text(json.dumps(dict(self.good, reviews=dict(reviewer=dict(verdict="approve", commit=reviewed, result=".ai/artifacts/verdict.md")))))
+        self.git("checkout", "-q", "-b", "upstream", self.fork)
+        self.put({"a.py": "new = 2\n"})
+        self.commit_all("same edit upstream")
+        self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        self.git("checkout", "-q", "-")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "merge", "-q", "--no-edit", "upstream")
+        data, _ = self.handover("--recheck", "reviewer")
+        self.assertEqual((data["moved_by_base_only"], data["changed_paths"]), (["a.py"], 0))
+        # The same after a rebase, when the reviewed commit is no longer part of the branch.
+        self.git("reset", "-q", "--hard", reviewed)
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "rebase", "-q", "upstream")
+        self.assertNotEqual(self.head(), reviewed)
+        data, _ = self.handover("--recheck", "reviewer")
+        self.assertEqual((data["moved_by_base_only"], data["changed_paths"]), (["a.py"], 0))
+
+    def test_handover_edges(self):
+        self.handover_fixture()
+        self.packet.write_text(json.dumps(dict(self.good, verification=["not run: documentation only"])))
+        self.handover()
+        self.packet.write_text(json.dumps(self.good))
+        self.put({"loose.py": "x\n"})
+        self.git("config", "status.showUntrackedFiles", "no")
+        self.assertIn("Commit the change first", self.command("handover", "codex", "7").stderr)
+        (self.root / "loose.py").unlink()
+        self.git("mv", "prod.key", "notes.txt")
+        self.git("update-ref", "refs/remotes/origin/develop", "HEAD")
+        self.commit_all("rename")
+        data, text = self.handover()
+        self.assertIn("prod.key -> notes.txt (CONTENT NOT SHOWN: the name looks like a secret)", text)
+
+    def test_handover_works_from_a_subdirectory_of_a_claimed_worktree(self):
+        self.handover_fixture()
+        (self.root / ".ai/project.json").write_text('{"execution":"multi","base":"origin/develop","repository":"owner/repo"}')
+        wt = self.adopt(8, "ai/codex/issue-8")
+        self.assertEqual(self.reserve_existing("codex", 8, wt).returncode, 0)
+        (wt / "docs/guide.md").write_bytes(b"Another word stays here.\n")
+        for args in (("add", "-A"), ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "w")):
+            subprocess.run(["git", "-C", str(wt), *args], check=True, capture_output=True)
+        (wt / ".ai/tasks").mkdir(parents=True)
+        (wt / ".ai/artifacts").mkdir()
+        (wt / ".ai/artifacts/t.log").write_text("ok")
+        (wt / ".ai/tasks/8.json").write_text(json.dumps(dict(self.good, task_id=8, worktree=str(wt))))
+        result = self.command("handover", "codex", "8", cwd=wt / "docs")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertTrue(all((wt / f).is_file() for f in data["files"]))
+        self.assertIn("M docs/guide.md", (wt / data["files"][0]).read_text(encoding="utf-8"))
+
+    def test_handover_respects_the_claim(self):
+        self.handover_fixture()
+        branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=self.root, text=True).strip()
+        claim = dict(issue=7, agent="codex", worktree=str(self.root), branch=branch)
+        def claimed(**change):
+            self.put({".ai/claims/active.json": json.dumps({"7": dict(claim, **change)})})
+            return self.command("handover", "codex", "7")
+        self.assertEqual(claimed().returncode, 0)
+        for change in (dict(agent="claude"), dict(branch="other"), dict(worktree=str(self.peer)), dict(issue=8)):
+            self.assertIn("differs from the claim", claimed(**change).stderr, change)
+
     def test_checkpoint_invalid_paths(self):
         (self.root / ".git/info/exclude").write_text("/.ai/tasks/\n")
         source, target = self.note_packet(self.root)
@@ -1485,8 +1690,10 @@ Retry policy for refunds.
         self.assertNotIn("CREWKIT", source)
         self.assertNotIn("getenv", source)
         # os.environ is read only to remove GH_REPO and GH_HOST before asking gh, and set only to stop Windows from finding
-        # git or gh in the current directory. The third use only notes which chat runs the command.
-        self.assertEqual(source.count("os.environ"), 3)
+        # git or gh in the current directory. The third use only notes which chat runs the command, and the fourth sets two
+        # constants that keep handover to local objects and off the index lock.
+        self.assertEqual(source.count("os.environ"), 4)
+        self.assertIn('    os.environ.update(GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0") ', source)
         self.assertIn("    env = dict(os.environ)\n    for app, key in ((\"antigravity\", \"ANTIGRAVITY_ROOT_CONVERSATION_ID\"), (\"claude\", \"CLAUDE_CODE_SESSION_ID\"), (\"codex\", \"CODEX_THREAD_ID\")):", source)
         self.assertIn('os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")', source)
 
