@@ -658,6 +658,39 @@ def is_documentation(files):
                                for name, entry in files.items())
 
 
+def change_needs(root, wt, base, head):
+    """What change_checks in the project's own profile ask for this change: ({check: path}, path that needs security or None).
+    The profile comes from the primary checkout, so a task cannot drop a rule on its own branch."""
+    rules, checks, security = profile(root).get("change_checks", []), {}, None
+    wrong = "change_checks in .ai/project.json must be a list of {\"paths\": [PATH], \"check\": NAME} or {\"paths\": [PATH], \"security\": true}"
+    if not isinstance(rules, list):
+        raise ValueError(wrong)
+    for rule in rules:
+        if not isinstance(rule, dict) or not rule.keys() <= {"paths", "check", "security"}:
+            raise ValueError(wrong)
+        paths, check = rule.get("paths"), rule.get("check")
+        if (not isinstance(paths, list) or not all(isinstance(p, str) and p.strip("!/ ") and ".." not in p.split("/") for p in paths) or all(p.startswith("!") for p in paths)
+                or not ("check" in rule or rule.get("security") is True) or rule.get("security", True) is not True
+                or "check" in rule and not (isinstance(check, str) and check.strip())):
+            raise ValueError(wrong)
+        # A plain path covers its folder by itself, a pattern only with the second form.
+        spec = [(":(top,exclude)" if p.startswith("!") else ":(top)") + p.removeprefix("!").rstrip("/") + tail
+                for p in paths for tail in (("", "/*") if re.search(r"[*?\[]", p) else ("",))]
+        code, out = gitc(wt, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", f"{base}...{head}", "--", *spec)[:2]
+        if code:
+            raise ValueError("Git cannot match the paths of change_checks in .ai/project.json")
+        if hit := next(iter(out.splitlines()), None):
+            if check:
+                checks.setdefault(check.strip(), hit)
+            if rule.get("security"):
+                security = security or hit
+    return checks, security
+
+
+def names_check(entry, check):
+    return check.casefold() in " ".join(strings(entry)).casefold()
+
+
 def failed(check):
     """Whether an entry itself says that the check failed."""
     if not isinstance(check, dict):
@@ -703,6 +736,11 @@ def gate_evidence(root, record, head):
     docs_only, ran = is_documentation(files), [c for c in data["verification"] if not skipped(c)]
     reviews = data.get("reviews") if isinstance(data.get("reviews"), dict) else {}
     problems = [review_problem(n, reviews.get(n), wt, base, head, roots, docs_only) for n in ("reviewer", "security")]
+    checks, sensitive = change_needs(root, wt, base, head)
+    problems += [f"{path!r} changed, so verification needs a passed {check!r}" for check, path in checks.items()
+                 if not any(names_check(c, check) and not failed(c) for c in ran)]
+    if sensitive and isinstance(reviews.get("security"), str):
+        problems.append(f"{sensitive!r} changed, so reviews.security cannot be 'not needed'")
     if not files:
         problems.append("the PR changes nothing")
     if not skills_recorded(data.get("skills")):
@@ -1204,7 +1242,11 @@ def handover(root, records, args):
     listed, full = review_parts(wt, start, head)
     if not listed:
         raise ValueError("There is no change to review")
-    answer, written = dict(head=head, base=start), [("review", start, full)]
+    checks, sensitive = change_needs(root, wt, start, head)
+    missing = [f"{check!r} (because of {path!r})" for check, path in checks.items() if not any(names_check(c, check) for c in packet["verification"])]
+    if missing:
+        raise ValueError(f"This change needs more checks: {', '.join(missing)}. Run them and record each in verification under that name, or as 'not run: NAME, REASON'")
+    answer, written = dict(head=head, base=start, security_review="required" if sensitive else "decide by delivery.md"), [("review", start, full)]
     hidden = [x for x in listed if "NOT SHOWN" in x]
     if args.recheck:
         entry = (packet.get("reviews") or {}).get(args.recheck) if isinstance(packet.get("reviews"), dict) else None
