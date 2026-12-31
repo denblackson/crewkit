@@ -973,16 +973,16 @@ class RulesOnDemand(unittest.TestCase):
         self.assertLess(len(self.read('routing.md'))+len(self.read('delivery.md')),25000)
     def test_moved_rules_keep_their_gates(self):
         ws=self.read('workspace.md')
-        for need in ('# Merge gate','before every authorized merge of a pull request','# Temporary workspace','# Cleanup','Never use global prune, force deletion or broad globs','require explicit authorization'):self.assertIn(need,ws)
+        for need in ('# Merge gate','before every authorized merge of a pull request','# Temporary workspace','# Cleanup','Never use global prune, force deletion or broad globs','the security rule under Evidence and permissions in delivery.md','require explicit authorization'):self.assertIn(need,ws)
         d=self.read('delivery.md')
-        for need in ('Read .ai/policies/workspace.md before you create','before every merge of a pull request and before any cleanup','no pull request is merged without the gate command','coord.py handover OWNER TASK','go on without waiting'):self.assertIn(need,d)
+        for need in ('Read .ai/policies/workspace.md before you create','before every merge of a pull request and before any cleanup','no pull request is merged without the gate command','coord.py handover OWNER TASK','Cost never decides against the rules above','go on without waiting'):self.assertIn(need,d)
     def test_short_model_case_matches_the_table(self):
         row=next(l for l in self.read('model-routing.md').splitlines() if l.startswith('| Balanced |')).split('|')
         short=self.read('routing.md').split('# Automatic model routing\n')[1].split('\n# ')[0]
         self.assertIn(f'Codex {row[3].strip()} {row[4].strip()}',short)
         self.assertIn('Sonnet for Simple and Balanced',self.read('model-routing.md'));self.assertIn('Claude Sonnet medium',short)
         self.assertIn('prefer gemini-4-neon-medium',self.read('model-routing.md'));self.assertIn('gemini-4-neon-medium',short)
-        for need in ("Applies only after the owner's opt-in",'no delegation permission','security, Careful or Critical work','No nested CLI sessions'):self.assertIn(need,short)
+        for need in ("Applies only after the user's explicit opt-in for the project (AGENTS.md states it), the session or the assignment",'a requested model alone is insufficient','establish eligible effective settings','mark missing runtime evidence unverified','never authorize a change of model','no delegation permission','security, Careful or Critical work','No nested CLI sessions'):self.assertIn(need,short)
     def test_files_and_codex_wait_rule_reach_projects(self):
         for providers,expected in ((['codex','claude'],True),(['claude'],False)):
             with self.subTest(providers=providers),tempfile.TemporaryDirectory() as t:

@@ -88,8 +88,9 @@ def render(c,profile):
     model_routing = ''
     if profile.get('automatic_model_routing') is True:
         model_routing = ('\nThe owner enabled automatic model routing for this project. Apply Automatic model '
-                         'routing in .ai/policies/routing.md before launching a fresh Task chat or assigning a '
-                         'necessary native subagent. Preserve explicit overrides and all existing gates.\n')
+                         'routing in .ai/policies/routing.md before assigning a necessary native subagent, and '
+                         'in .ai/policies/model-routing.md before launching a fresh Task chat. '
+                         'Preserve explicit overrides and all existing gates.\n')
     codex_wait = ''
     if 'codex' in prov:
         codex_wait = ('\nCodex only: wait for a long command (build, tests, lint, browser check) inside one exec call instead of '
