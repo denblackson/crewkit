@@ -658,6 +658,74 @@ def is_documentation(files):
                                for name, entry in files.items())
 
 
+def rule_path(path):
+    """A path of change_checks as (excluded, pattern), or None when it could never match as meant."""
+    if not isinstance(path, str):
+        return None
+    name = path.removeprefix("!").removesuffix("/")
+    if name != name.strip() or name.startswith(":") or "\\" in name or {"", ".", ".."} & set(name.split("/")):
+        return None
+    return path.startswith("!"), name
+
+
+def under(name, pattern):
+    """Whether a changed path is the file or lies in the folder that a pattern names. Only * is special: any text, also across folders."""
+    escaped = re.escape("/" + pattern).replace(r"/\*\*/", "/(?:.*/)?").replace(r"\*", ".*")
+    return bool(re.fullmatch(escaped + "(?:/.*)?", "/" + name, re.S))
+
+
+def below(module, pattern):
+    """Whether a pattern can name something inside a submodule: then it names the submodule when cut at a folder or after a *."""
+    return any(under(module, pattern[:i + (c == "*")]) for i, c in enumerate(pattern) if c in "/*")
+
+
+def change_needs(root, files):
+    """What change_checks in the project's own profile ask for these changed paths: ({check: path}, path that needs security or None).
+    The profile comes from the primary checkout, so a task in a worktree cannot drop a rule on its own branch."""
+    rules, checks, security = (profile(root) or {}).get("change_checks"), {}, None
+    wrong = ValueError("change_checks in .ai/project.json must be a list of {\"paths\": [PATH], \"check\": NAME} or {\"paths\": [PATH], \"security\": true}, "
+                       "with paths from the repository root such as src/auth")
+    if rules is None:
+        return checks, security
+    if not isinstance(rules, list):
+        raise wrong
+    for rule in rules:
+        if not isinstance(rule, dict) or not {"paths"} < rule.keys() <= {"paths", "check", "security"} or not isinstance(rule["paths"], list):
+            raise wrong
+        paths, check = [rule_path(p) for p in rule["paths"]], rule.get("check")
+        if (None in paths or all(out for out, _ in paths) or rule.get("security", True) is not True
+                or "check" in rule and not (isinstance(check, str) and check.strip() and ": " not in check)):
+            raise wrong
+        for name, entry in sorted(files.items()):
+            # An update of a submodule can change anything below it.
+            module = "160000" in entry.lstrip(":").split()[:2]
+            if (any(not out and (under(name.casefold(), p.casefold()) or module and below(name.casefold(), p.casefold())) for out, p in paths)
+                    and not any(out and under(name, p) for out, p in paths)):
+                if check:
+                    checks.setdefault(check.strip(), name)
+                if rule.get("security"):
+                    security = security or name
+                break
+    return checks, security
+
+
+def names_check(text, check):
+    return bool(re.search(r"(?<![\w-])" + re.escape(check) + r"(?![\w-])", text, re.I))
+
+
+def passed(entry, check):
+    """Whether an entry is about this check by its label and gives exit code 0: 'NAME: exit 0, PATH', or an object with name, check or command and exit.
+    Words such as passed do not count, because text like 'did not pass' or '10 of 12 passed' has them too."""
+    if isinstance(entry, dict):
+        codes = [entry[k] for k in ("exit", "exit_code", "exitCode") if k in entry]
+        label = " ".join(entry[k] for k in ("name", "check", "command") if isinstance(entry.get(k), str))
+        good = bool(codes) and all(type(c) in (int, str) and str(c) == "0" for c in codes)
+    else:
+        label, _, said = entry.partition(": ") if isinstance(entry, str) else ("", "", "")
+        good = bool(re.match(r"\s*exit(\s+code)?\s+0(?![\w.])", said, re.I))
+    return good and names_check(label, check) and not failed(entry)
+
+
 def failed(check):
     """Whether an entry itself says that the check failed."""
     if not isinstance(check, dict):
@@ -703,6 +771,11 @@ def gate_evidence(root, record, head):
     docs_only, ran = is_documentation(files), [c for c in data["verification"] if not skipped(c)]
     reviews = data.get("reviews") if isinstance(data.get("reviews"), dict) else {}
     problems = [review_problem(n, reviews.get(n), wt, base, head, roots, docs_only) for n in ("reviewer", "security")]
+    checks, sensitive = change_needs(root, files)
+    problems += [f"{path!r} changed, so verification needs a passed {check!r}, for example '{check}: exit 0, .ai/artifacts/PATH'" for check, path in checks.items()
+                 if not any(passed(c, check) for c in ran)]
+    if sensitive and isinstance(reviews.get("security"), str):
+        problems.append(f"{sensitive!r} changed, so reviews.security cannot be 'not needed'")
     if not files:
         problems.append("the PR changes nothing")
     if not skills_recorded(data.get("skills")):
@@ -1204,7 +1277,11 @@ def handover(root, records, args):
     listed, full = review_parts(wt, start, head)
     if not listed:
         raise ValueError("There is no change to review")
-    answer, written = dict(head=head, base=start), [("review", start, full)]
+    checks, sensitive = change_needs(root, changes(wt, start, head))
+    missing = [f"{check!r} (because of {path!r})" for check, path in checks.items() if not any(names_check(" ".join(strings(c)), check) for c in packet["verification"])]
+    if missing:
+        raise ValueError(f"This change needs more checks: {', '.join(missing)}. Run them and record each in verification as 'NAME: exit 0, .ai/artifacts/PATH', or as 'not run: NAME, REASON'")
+    answer, written = dict(head=head, base=start, security_review="required" if sensitive else "decide by delivery.md"), [("review", start, full)]
     hidden = [x for x in listed if "NOT SHOWN" in x]
     if args.recheck:
         entry = (packet.get("reviews") or {}).get(args.recheck) if isinstance(packet.get("reviews"), dict) else None

@@ -76,6 +76,24 @@ When the evidence is refused, the status turns red, so an earlier pass on the sa
 
 Limits: the gate proves that reviews were recorded for this exact change, not that they were good, and it cannot tell which commit a test result belongs to. The status belongs to the commit, so another pull request with the same head shows it too. An agent with full access to your GitHub login could set the status itself.
 
+### Checks that depend on the changed files
+
+A project can say in its own `.ai/project.json` what a change to certain files needs:
+
+```json
+"change_checks": [
+  {"paths": ["src/Shared.Contracts"], "check": "EventContractTests"},
+  {"paths": ["src/Identity", "!src/Identity/*.Tests"], "security": true}
+]
+```
+
+A path is a file or a folder with everything in it, from the repository root and with `/`. `*` stands for any text, also across folders, `/**/` also for no folder between, and `!` leaves paths out. Upper and lower case count only in a `!` path. An update of a submodule counts for every path below it.
+
+- With `check` the packet needs a verification entry in the form `EventContractTests: exit 0, .ai/artifacts/12/contract.txt`, or an object with the name in `name`, `check` or `command` and `"exit": 0`. Words such as "passed" are not enough. The name must stand before the first `: `. A label such as `all except EventContractTests` also counts, so write labels that say what ran.
+- With `security` the security review cannot be recorded as `not needed`.
+
+`coord.py gate` refuses the merge otherwise. `coord.py handover` asks for a missing check before the review, also accepts `not run: NAME, REASON`, and says whether a security review is required. Both read the settings file of the primary checkout, so a task in its own worktree cannot remove a rule for itself; keep that checkout up to date. They read the record and do not run the check. A path that no longer exists matches nothing and is not reported, so update the list when you rename a folder.
+
 ## Antigravity CLI
 
 Add `"antigravity"` to `providers` in `.ai/project.json` and run `sync`. It is off by default. Antigravity reads `AGENTS.md` and `.agents/skills` as Codex does; the adapter adds the roles in `.agents/agents`. Start it in a terminal at the root of the primary checkout:

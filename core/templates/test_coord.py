@@ -163,6 +163,16 @@ class RegistryTest(unittest.TestCase):
         self.assertEqual((self.root / ".git/index").read_bytes(), index)
         self.assertFalse(set(data["files"]) & set(self.handover()[0]["files"]))
 
+    def test_handover_asks_for_checks_that_the_changed_files_need(self):
+        self.handover_fixture()
+        self.assertEqual(self.handover()[0]["security_review"], "decide by delivery.md")
+        self.change_checks(dict(paths=["gone.py"], check="Contract"), dict(paths=["moved.py"], security=True))
+        self.assertIn("'Contract' (because of 'gone.py')", self.command("handover", "codex", "7").stderr)
+        self.change_checks(dict(paths=["move.py"], check="Contract"), dict(paths=["moved.py"], security=True))
+        self.assertIn("'Contract' (because of 'move.py')", self.command("handover", "codex", "7").stderr)
+        self.packet.write_text(json.dumps(dict(self.good, verification=self.good["verification"] + ["not run: Contract, no Docker"])))
+        self.assertEqual(self.handover()[0]["security_review"], "required")
+
     def test_handover_names_a_submodule_that_git_is_told_to_ignore(self):
         self.handover_fixture()
         self.put({".gitmodules": '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n'})
@@ -1541,6 +1551,77 @@ Retry policy for refunds.
         self.assertIn("no sensitive code", (self.root / ".ai/claims/audit.jsonl").read_text())
         self.assertIn("state=success", sent)
         self.assertIn('"event": "gate"', (self.root / ".ai/claims/audit.jsonl").read_text())
+
+    def change_checks(self, *rules):
+        path = self.root / ".ai/project.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()) if path.exists() else {}, change_checks=rules[0] if rules and isinstance(rules[0], str) else list(rules))))
+
+    def test_gate_wants_the_check_that_the_changed_files_need(self):
+        self.gate_fixture("shared/events.py")
+        self.change_checks(dict(paths=["other"], check="Unrelated"), dict(paths=["shared"], check="EventContractTests"))
+        self.refused("'shared/events.py' changed, so verification needs a passed 'EventContractTests'")
+        stored = ".ai/artifacts/7/result.txt"
+        for entry in ("not run: EventContractTests, no Docker", f"EventContractTests: failed, {stored}", f"EventContractTests: exit 1, {stored}", f"EventContractTests: exit code 134 {stored}",
+                      f"EventContractTests: 2 failed, 10 passed, {stored}", f"EventContractTests: not run, no Docker, {stored}", f"tests: EventContractTests: failed, {stored}",
+                      *(f"EventContractTests: {said}, {stored}" for said in ("did not pass", "not ok", "10 pass, 2 fail", "0 passed", "10 passed, exit status 1", "10 of 12 passed", "passed",
+                                                                              "12 passed, 3 contract tests failed, 0 skipped", "10 passed, failures: 2", "exit_code=1, 10 passed", "exit 0.5", "exit 01")),
+                      dict(name="EventContractTests", result=dict(passed=False), log=stored), dict(name="EventContractTests", exit=False, log=stored), dict(name="EventContractTests", exit=0, exit_code=3, log=stored),
+                      f"EventContractTests: {stored}", f"OldEventContractTests: exit 0, {stored}", f"unit: exit 0, EventContractTests skipped, {stored}",
+                      f"unit: exit 0, .ai/artifacts/7/../7/result.txt EventContractTests {stored}",
+                      dict(name="EventContractTests", exit="1", log=stored), dict(name="unit", exit=0, log=stored, note="without EventContractTests")):
+            self.packet["verification"] = [f"tests: {stored}", entry]
+            self.refused("needs a passed 'EventContractTests'")
+        # A rule removed on the task branch still counts, because the primary checkout decides.
+        (self.wt / ".ai/project.json").write_text("{}")
+        self.refused("needs a passed 'EventContractTests'")
+        for entry in (f"eventcontracttests in identity: exit 0, {stored}", f"dotnet test EventContractTests: exit code 0, 12 passed, 0 failed, {stored}", dict(command="dotnet test --filter EventContractTests", exit="0", log=stored),
+                      dict(name="EventContractTests", exit_code=0, log=stored)):
+            with self.subTest(entry=entry):
+                self.packet["verification"] = [entry]
+                result = self.gate()
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_changed_paths_match_the_rules_as_written(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import coord
+        file, module = ":100644 100644 a b M", ":160000 160000 a b M"
+        for paths, name, entry, hit in ((["src"], "src/a/b.py", file, True), (["src/"], "src/a.py", file, True), (["src"], "src2/a.py", file, False), (["Src/Auth"], "src/auth/a.py", file, True),
+                                        (["src/*.Contracts"], "src/Shared.Contracts/a.cs", file, True), (["**/Migrations"], "Migrations/1.cs", file, True), (["**/Migrations"], "a/b/Migrations/1.cs", file, True),
+                                        (["app/[id]"], "app/[id]/page.tsx", file, True), (["src"], "src/\u2713 \udcff\n.py", file, True), (["lib/auth"], "lib", module, True), (["lib/auth"], "lib", file, False),
+                                        (["libs/*/contracts"], "libs/shared", module, True), (["**/auth"], "lib", module, True), (["lib2/auth"], "lib", module, False), (["*.proto"], "lib", module, True), (["*.Contracts/events"], "libs/shared", module, True),
+                                        (["lib*x/auth"], "lib/foo", module, True), (["lib2*"], "lib", module, False), (["src/*.proto"], "lib", module, False), (["src/**/Migrations"], "src/Migrations/1.cs", file, True),
+                                        (["src/**/Migrations"], "src/a/b/Migrations/1.cs", file, True), (["app/[id]/*.tsx"], "app/[id]/page.tsx", file, True), (["app", "!app/[id]"], "app/i/a.tsx", file, True), (["a?c"], "abc", file, False),
+                                        (["src", "!src/*.Tests"], "src/A.Tests/a.cs", file, False), (["src", "!src/*.tests"], "src/A.Tests/a.cs", file, True)):
+            with self.subTest(paths=paths, name=name):
+                self.change_checks(dict(paths=paths, check="X", security=True))
+                self.assertEqual(coord.change_needs(self.root, {name: entry}), (dict(X=name), name) if hit else ({}, None))
+        for text in ("null", "{}", '{"change_checks": null}'):
+            (self.root / ".ai/project.json").write_text(text)
+            self.assertEqual(coord.change_needs(self.root, {"a": file}), ({}, None))
+
+    def test_gate_wants_a_security_review_for_sensitive_paths(self):
+        self.gate_fixture("auth/login.py")
+        self.change_checks(dict(paths=["auth", "!auth/*.Tests"], security=True))
+        self.refused("'auth/login.py' changed, so reviews.security cannot be 'not needed'")
+        self.packet["reviews"]["security"] = self.packet["reviews"]["reviewer"]
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_gate_leaves_excluded_paths_alone(self):
+        self.gate_fixture("auth/Login.Tests/a.py")
+        self.change_checks(dict(paths=["auth", "!auth/*.Tests"], security=True))
+        result = self.gate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_gate_refuses_unclear_change_checks(self):
+        self.gate_fixture()
+        for rule in ("text", dict(paths="app.py", check="x"), dict(paths=[], check="x"), dict(paths=["!app.py"], check="x"), dict(paths=["app.py"]), dict(paths=["app.py"], check=" "), dict(paths=["app.py"], check="a: b"),
+                     dict(paths=["app.py"], security=False), dict(paths=["app.py"], chek="x"), *(dict(paths=[p], check="x") for p in ("/", "../out", "/app.py", "./app.py", "src\\a", "src//a", " app.py", ":(glob)app.py", "!", 7))):
+            with self.subTest(rule=rule):
+                self.change_checks(rule)
+                self.refused("change_checks in .ai/project.json")
+                self.assertIn("state=failure", self.calls.read_text())
+                self.calls.unlink()
 
     def test_gate_needs_the_claim_the_branch_and_the_pushed_head(self):
         self.gate_fixture()
