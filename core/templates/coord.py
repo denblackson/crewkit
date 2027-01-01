@@ -675,9 +675,8 @@ def under(name, pattern):
 
 
 def below(module, pattern):
-    """Whether a pattern can name something inside a submodule: then one of its leading parts is the submodule."""
-    parts = pattern.split("/")
-    return any(under(module, "/".join(parts[:i])) for i in range(1, len(parts)))
+    """Whether a pattern can name something inside a submodule: then it names the submodule when cut at a folder or after a *."""
+    return any(under(module, pattern[:i + (c == "*")]) for i, c in enumerate(pattern) if c in "/*")
 
 
 def change_needs(root, files):

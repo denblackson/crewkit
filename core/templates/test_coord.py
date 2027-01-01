@@ -1588,7 +1588,8 @@ Retry policy for refunds.
         for paths, name, entry, hit in ((["src"], "src/a/b.py", file, True), (["src/"], "src/a.py", file, True), (["src"], "src2/a.py", file, False), (["Src/Auth"], "src/auth/a.py", file, True),
                                         (["src/*.Contracts"], "src/Shared.Contracts/a.cs", file, True), (["**/Migrations"], "Migrations/1.cs", file, True), (["**/Migrations"], "a/b/Migrations/1.cs", file, True),
                                         (["app/[id]"], "app/[id]/page.tsx", file, True), (["src"], "src/\u2713 \udcff\n.py", file, True), (["lib/auth"], "lib", module, True), (["lib/auth"], "lib", file, False),
-                                        (["libs/*/contracts"], "libs/shared", module, True), (["**/auth"], "lib", module, True), (["lib2/auth"], "lib", module, False), (["src/**/Migrations"], "src/Migrations/1.cs", file, True),
+                                        (["libs/*/contracts"], "libs/shared", module, True), (["**/auth"], "lib", module, True), (["lib2/auth"], "lib", module, False), (["*.proto"], "lib", module, True), (["*.Contracts/events"], "libs/shared", module, True),
+                                        (["lib*x/auth"], "lib/foo", module, True), (["lib2*"], "lib", module, False), (["src/*.proto"], "lib", module, False), (["src/**/Migrations"], "src/Migrations/1.cs", file, True),
                                         (["src/**/Migrations"], "src/a/b/Migrations/1.cs", file, True), (["app/[id]/*.tsx"], "app/[id]/page.tsx", file, True), (["app", "!app/[id]"], "app/i/a.tsx", file, True), (["a?c"], "abc", file, False),
                                         (["src", "!src/*.Tests"], "src/A.Tests/a.cs", file, False), (["src", "!src/*.tests"], "src/A.Tests/a.cs", file, True)):
             with self.subTest(paths=paths, name=name):
