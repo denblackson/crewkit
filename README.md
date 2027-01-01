@@ -87,9 +87,9 @@ A project can say in its own `.ai/project.json` what a change to certain files n
 ]
 ```
 
-A path is a file or a folder with everything in it, from the repository root and with `/`. `*` stands for any text, also across folders, and `!` leaves paths out. Upper and lower case count only in a `!` path. An update of a submodule counts for every path below it.
+A path is a file or a folder with everything in it, from the repository root and with `/`. `*` stands for any text, also across folders, `/**/` also for no folder between, and `!` leaves paths out. Upper and lower case count only in a `!` path. An update of a submodule counts for every path below it.
 
-- With `check` the packet needs a verification entry with that name before the first `: ` and a passed result after it, such as `EventContractTests: exit 0, .ai/artifacts/12/contract.txt`.
+- With `check` the packet needs a verification entry in the form `EventContractTests: exit 0, .ai/artifacts/12/contract.txt`, or an object with the name in `name`, `check` or `command` and `"exit": 0`. Words such as "passed" are not enough. The name must stand before the first `: `. A label such as `all except EventContractTests` also counts, so write labels that say what ran.
 - With `security` the security review cannot be recorded as `not needed`.
 
 `coord.py gate` refuses the merge otherwise. `coord.py handover` asks for a missing check before the review, also accepts `not run: NAME, REASON`, and says whether a security review is required. Both read the settings file of the primary checkout, so a task in its own worktree cannot remove a rule for itself; keep that checkout up to date. They read the record and do not run the check. A path that no longer exists matches nothing and is not reported, so update the list when you rename a folder.

@@ -4,7 +4,6 @@ import hashlib
 import re
 import contextlib
 import datetime
-import fnmatch
 import json
 import os
 from pathlib import Path
@@ -670,9 +669,15 @@ def rule_path(path):
 
 
 def under(name, pattern):
-    """Whether a changed path is the file or lies in the folder that a pattern names. * also crosses folders."""
-    return name == pattern or name.startswith(pattern + "/") or any(
-        fnmatch.fnmatchcase(name, p) or fnmatch.fnmatchcase(name, p + "/*") for p in {pattern, pattern.removeprefix("**/")})
+    """Whether a changed path is the file or lies in the folder that a pattern names. Only * is special: any text, also across folders."""
+    escaped = re.escape("/" + pattern).replace(r"/\*\*/", "/(?:.*/)?").replace(r"\*", ".*")
+    return bool(re.fullmatch(escaped + "(?:/.*)?", "/" + name, re.S))
+
+
+def below(module, pattern):
+    """Whether a pattern can name something inside a submodule: then one of its leading parts is the submodule."""
+    parts = pattern.split("/")
+    return any(under(module, "/".join(parts[:i])) for i in range(1, len(parts)))
 
 
 def change_needs(root, files):
@@ -690,12 +695,12 @@ def change_needs(root, files):
             raise wrong
         paths, check = [rule_path(p) for p in rule["paths"]], rule.get("check")
         if (None in paths or all(out for out, _ in paths) or rule.get("security", True) is not True
-                or "check" in rule and not (isinstance(check, str) and check.strip())):
+                or "check" in rule and not (isinstance(check, str) and check.strip() and ": " not in check)):
             raise wrong
         for name, entry in sorted(files.items()):
             # An update of a submodule can change anything below it.
             module = "160000" in entry.lstrip(":").split()[:2]
-            if (any(not out and (under(name.casefold(), p.casefold()) or module and p.casefold().startswith(name.casefold() + "/")) for out, p in paths)
+            if (any(not out and (under(name.casefold(), p.casefold()) or module and below(name.casefold(), p.casefold())) for out, p in paths)
                     and not any(out and under(name, p) for out, p in paths)):
                 if check:
                     checks.setdefault(check.strip(), name)
@@ -710,16 +715,16 @@ def names_check(text, check):
 
 
 def passed(entry, check):
-    """Whether an entry is about this check by its label, 'NAME: exit 0, PATH' or a name, check or command field, and says that it passed."""
+    """Whether an entry is about this check by its label and gives exit code 0: 'NAME: exit 0, PATH', or an object with name, check or command and exit.
+    Words such as passed do not count, because text like 'did not pass' or '10 of 12 passed' has them too."""
     if isinstance(entry, dict):
-        label = " ".join(str(entry.get(k) or "") for k in ("name", "check", "command"))
-        said = " ".join(f"exit {entry[k]}" for k in ("exit", "exit_code", "exitCode") if k in entry) + " " + " ".join(str(entry.get(k) or "") for k in ("result", "status"))
+        codes = [entry[k] for k in ("exit", "exit_code", "exitCode") if k in entry]
+        label = " ".join(entry[k] for k in ("name", "check", "command") if isinstance(entry.get(k), str))
+        good = bool(codes) and all(type(c) in (int, str) and str(c) == "0" for c in codes)
     else:
-        label, _, said = " ".join(strings(entry)).partition(": ")
-    said = re.sub(r"\S*\.ai/artifacts/\S*", "", said)
-    bad = r"\bexit(ed)?(\s+(with\s+)?code)?\W*-?0*[1-9]|\b0*[1-9]\d*\s+(tests?\s+)?(failed|failures?|errors?)\b|(?<!\b0 )\b(failed|failure)\b(?!\W*0)|\bnot\s+(run|passed)\b|\bblocked\b"
-    return (names_check(label, check) and not failed(entry) and not re.search(bad, said, re.I)
-            and bool(re.search(r"\bexit(ed)?(\s+(with\s+)?code)?\W*0\b|\bpass(ed)?\b|\bok\b", said, re.I)))
+        label, _, said = entry.partition(": ") if isinstance(entry, str) else ("", "", "")
+        good = bool(re.match(r"\s*exit(\s+code)?\s+0(?![\w.])", said, re.I))
+    return good and names_check(label, check) and not failed(entry)
 
 
 def failed(check):
